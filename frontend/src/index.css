@@ -1,1 +1,6 @@
 @import "tailwindcss";
+
+/* Dynamic labels, sources and numeric values must be able to wrap in grid items. */
+.responsive-content {
+  overflow-wrap: anywhere;
+}
