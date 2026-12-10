@@ -1,0 +1,175 @@
+# Contrato de API REST (`RF10`)
+
+**Versión de contrato:** `v1`  
+**Versión de modelo:** `0.1.0`  
+**Base URL local:** `http://localhost:8000`  
+**Content-Type:** `application/json`
+
+---
+
+## Políticas Transversales
+1. **Privacidad (`EC-02` / `RNF8`):** La API es 100% stateless. Ningún endpoint persiste inputs del operador ni registra valores del payload en logs o trazas de error.
+2. **Rate Limiting (`RNF10`):** `POST /api/v1/estimate` está limitado a `60/minute` por cliente (configurable vía `RATE_LIMIT_PER_MINUTE`). Al exceder el límite responde `429 Too Many Requests`.
+3. **Correlación (`X-Request-ID`):** Toda respuesta incluye el header `X-Request-ID` con un UUID de trazabilidad interna.
+4. **Errores limpios:** Ninguna respuesta de error (`422`, `429`, `500`) expone stack traces, rutas locales del servidor, versiones internas ni ecos de los valores ingresados por el usuario.
+
+---
+
+## 1. `GET /api/v1/health`
+
+Verifica la disponibilidad del servicio y la carga correcta del dataset en memoria.
+
+### Respuesta `200 OK`
+```json
+{
+  "status": "ok",
+  "model_version": "0.1.0",
+  "dataset_version": "0.1.0-seed",
+  "assumptions_loaded": 10
+}
+```
+
+---
+
+## 2. `GET /api/v1/assumptions`
+
+Expone todos los supuestos públicos cargados en memoria desde `data/benchmarks.json` (`RF8`, `DA-03`).
+
+### Respuesta `200 OK`
+```json
+{
+  "metadata": {
+    "dataset_version": "0.1.0-seed",
+    "model_version": "0.1.0",
+    "status": "preliminary_seed",
+    "last_updated": "2026-12-10",
+    "maintainer": "Cami — Data Science & Dominio (Equipo 42)",
+    "notes": "..."
+  },
+  "assumptions": [
+    {
+      "id": "ASM-001",
+      "variable": "pue_air_cooled",
+      "cooling_type": "air-cooled",
+      "low": 1.45,
+      "central": 1.58,
+      "high": 1.75,
+      "unit": "ratio",
+      "source": "PRELIMINARY_SEED — Pendiente de curacion con citas primarias auditadas (S2-01)",
+      "year": 2026,
+      "geography": "Global",
+      "confidence": "preliminary",
+      "status": "preliminary_seed",
+      "justification": "...",
+      "limitations": "..."
+    }
+  ]
+}
+```
+
+---
+
+## 3. `POST /api/v1/estimate`
+
+Ejecuta el motor cuantitativo determinístico (`low / central / high`), calcula los 3 KPIs obligatorios y el análisis de sensibilidad One-at-a-Time (`RF9`).
+
+### Request Body
+| Campo | Tipo | Regla de validación | Descripción |
+| :--- | :--- | :--- | :--- |
+| `facility_mw` | `number` | `> 0` (finito). Rango de referencia: `0.5` a `500` MW (fuera de rango agrega `warnings` sin fallar). | Capacidad eléctrica contratada/instalada del facility en MW. |
+| `current_utilization_pct` | `number` | `0 <= x <= 100` (finito) | Utilización eléctrica aproximada actual en porcentaje. |
+| `cooling_type` | `string` | Enum: `"air-cooled" \| "liquid-cooled" \| "hybrid"` | Arquitectura principal de refrigeración del data center. |
+
+#### Ejemplo de Request
+```json
+{
+  "facility_mw": 20.0,
+  "current_utilization_pct": 55.0,
+  "cooling_type": "air-cooled"
+}
+```
+
+### Respuesta `200 OK`
+```json
+{
+  "model_version": "0.1.0",
+  "dataset_version": "0.1.0-seed",
+  "dataset_status": "preliminary_seed",
+  "inputs": {
+    "facility_mw": 20.0,
+    "current_utilization_pct": 55.0,
+    "cooling_type": "air-cooled"
+  },
+  "outputs": {
+    "stranded_capacity_pct": { "low": 19.5, "central": 28.8, "high": 37.5, "unit": "%" },
+    "stranded_capacity_mw": { "low": 3.9, "central": 5.76, "high": 7.5, "unit": "MW" },
+    "annual_financial_loss_usd": { "low": 4441955.1, "central": 8995690.37, "high": 15502196.25, "unit": "USD/year" },
+    "recoverable_value_usd": { "low": 1776782.04, "central": 4947629.7, "high": 10851537.38, "unit": "USD/year" },
+    "estimated_recovery_time_months": { "low": 1.49, "central": 3.91, "high": 11.06, "unit": "months" }
+  },
+  "kpis": {
+    "usd_per_mw_lost": { "low": 1138962.85, "central": 1561751.8, "high": 2066959.5, "unit": "USD/MW-year" },
+    "utilization_vs_benchmark_pct": { "current": 55.0, "benchmark_central": 78.0, "gap_pct": -23.0, "unit": "%" },
+    "effective_vs_paid_capacity_mw": { "paid_mw": 20.0, "effective_central_mw": 14.24, "unit": "MW" }
+  },
+  "sensitivity": [
+    {
+      "rank": 1,
+      "assumption_id": "ASM-004",
+      "variable": "utilization_benchmark_air",
+      "label": "Benchmark de Utilización (air-cooled)",
+      "unit": "%",
+      "low_input": 70.0,
+      "central_input": 78.0,
+      "high_input": 85.0,
+      "low_output_usd": 6496887.49,
+      "central_output_usd": 8995690.37,
+      "high_output_usd": 11182142.89,
+      "impact_usd_delta": 4685255.4,
+      "explanation": "Al variar la utilización benchmark entre su escenario bajo y alto se modifica directamente la brecha de capacidad varada."
+    }
+  ],
+  "warnings": []
+}
+```
+
+### Errores Estándar
+
+#### `422 Unprocessable Entity` (Error de validación de entrada)
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Invalid request payload. Verify input bounds and cooling_type enum.",
+    "details": [
+      {
+        "field": "body.facility_mw",
+        "code": "greater_than",
+        "message": "Input should be greater than 0"
+      }
+    ]
+  }
+}
+```
+
+#### `429 Too Many Requests` (Rate limit excedido)
+```json
+{
+  "error": {
+    "code": "RATE_LIMIT_EXCEEDED",
+    "message": "Rate limit exceeded. Please retry later.",
+    "details": []
+  }
+}
+```
+
+#### `500 Internal Server Error`
+```json
+{
+  "error": {
+    "code": "INTERNAL_ERROR",
+    "message": "An unexpected internal error occurred.",
+    "details": []
+  }
+}
+```

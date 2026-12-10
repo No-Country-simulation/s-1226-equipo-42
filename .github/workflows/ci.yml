@@ -1,0 +1,55 @@
+name: CI — Backend & Benchmarks Quality Gate
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+
+jobs:
+  backend-tests:
+    name: Validate benchmarks.json & pytest (core >= 80%)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Validate data/benchmarks.json schema
+        run: |
+          python -c "from pathlib import Path; from backend.core.loader import JsonBenchmarkLoader; ds = JsonBenchmarkLoader(Path('data/benchmarks.json')).load(); print(f'OK: {ds.metadata.dataset_version} ({len(ds.assumptions)} assumptions)')"
+
+      - name: Run pytest with coverage gate (>= 80% on backend/core)
+        env:
+          RATE_LIMIT_ENABLED: "false"
+        run: |
+          pytest backend/tests -v --cov=backend/core --cov-report=term-missing --cov-fail-under=80
+
+  frontend-build:
+    name: TypeScript & Vite production build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install frontend dependencies & build
+        working-directory: frontend
+        run: |
+          npm install
+          npm run build

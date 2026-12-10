@@ -1,0 +1,139 @@
+{
+  "model_version": "0.1.0",
+  "dataset_version": "0.1.0-seed",
+  "dataset_status": "preliminary_seed",
+  "inputs": {
+    "facility_mw": 20.0,
+    "current_utilization_pct": 55.0,
+    "cooling_type": "air-cooled"
+  },
+  "outputs": {
+    "stranded_capacity_pct": {
+      "low": 19.5,
+      "central": 28.8,
+      "high": 37.5,
+      "unit": "%"
+    },
+    "stranded_capacity_mw": {
+      "low": 3.9,
+      "central": 5.76,
+      "high": 7.5,
+      "unit": "MW"
+    },
+    "annual_financial_loss_usd": {
+      "low": 4441984.95,
+      "central": 8995759.49,
+      "high": 15502743.75,
+      "unit": "USD/year"
+    },
+    "recoverable_value_usd": {
+      "low": 1776793.98,
+      "central": 4947667.72,
+      "high": 10851920.62,
+      "unit": "USD/year"
+    },
+    "estimated_recovery_time_months": {
+      "low": 1.49,
+      "central": 3.91,
+      "high": 11.06,
+      "unit": "months"
+    }
+  },
+  "kpis": {
+    "usd_per_mw_lost": {
+      "low": 1138970.5,
+      "central": 1561763.8,
+      "high": 2067032.5,
+      "unit": "USD/MW-year"
+    },
+    "utilization_vs_benchmark_pct": {
+      "current": 55.0,
+      "benchmark_central": 78.0,
+      "gap_pct": -23.0,
+      "unit": "%"
+    },
+    "effective_vs_paid_capacity_mw": {
+      "paid_mw": 20.0,
+      "effective_central_mw": 14.24,
+      "unit": "MW"
+    }
+  },
+  "sensitivity": [
+    {
+      "rank": 1,
+      "assumption_id": "ASM-004",
+      "variable": "utilization_benchmark_air",
+      "label": "Benchmark de Utilización (air-cooled)",
+      "unit": "%",
+      "low_input": 70.0,
+      "central_input": 78.0,
+      "high_input": 85.0,
+      "low_output_usd": 6496937.41,
+      "central_output_usd": 8995759.49,
+      "high_output_usd": 11182228.81,
+      "impact_usd_delta": 4685291.4,
+      "explanation": "Modificar la utilización objetivo alcanzable altera directamente la brecha de capacidad varada estimada."
+    },
+    {
+      "rank": 2,
+      "assumption_id": "ASM-008",
+      "variable": "annual_infra_cost_per_mw",
+      "label": "Costo Anual de Infraestructura por MW",
+      "unit": "USD/MW-year",
+      "low_input": 850000.0,
+      "central_input": 1150000.0,
+      "high_input": 1450000.0,
+      "low_output_usd": 7267759.49,
+      "central_output_usd": 8995759.49,
+      "high_output_usd": 10723759.49,
+      "impact_usd_delta": 3456000.0,
+      "explanation": "Variar el costo anualizado de infraestructura (CAPEX amortizado + OPEX/MW) impacta proporcionalmente la pérdida por MW varado."
+    },
+    {
+      "rank": 3,
+      "assumption_id": "ASM-007",
+      "variable": "electricity_cost_kwh",
+      "label": "Tarifa Eléctrica Industrial",
+      "unit": "USD/kWh",
+      "low_input": 0.065,
+      "central_input": 0.085,
+      "high_input": 0.115,
+      "low_output_usd": 8437698.43,
+      "central_output_usd": 8995759.49,
+      "high_output_usd": 9832851.07,
+      "impact_usd_delta": 1395152.64,
+      "explanation": "Variar el costo de la electricidad (USD/kWh) modifica directamente el gasto energético desperdiciado por la potencia ociosa."
+    },
+    {
+      "rank": 4,
+      "assumption_id": "ASM-001",
+      "variable": "pue_air_cooled",
+      "label": "Eficiencia Térmica PUE (air-cooled)",
+      "unit": "ratio",
+      "low_input": 1.45,
+      "central_input": 1.58,
+      "high_input": 1.75,
+      "low_output_usd": 8403364.75,
+      "central_output_usd": 8995759.49,
+      "high_output_usd": 9797011.75,
+      "impact_usd_delta": 1393647.0,
+      "explanation": "Un PUE mayor incrementa tanto el overhead térmico de capacidad varada como el consumo eléctrico asociado."
+    },
+    {
+      "rank": 5,
+      "assumption_id": "ASM-009",
+      "variable": "recoverable_share_pct",
+      "label": "Fracción Recuperable",
+      "unit": "%",
+      "low_input": 40.0,
+      "central_input": 55.0,
+      "high_input": 70.0,
+      "low_output_usd": 8995759.49,
+      "central_output_usd": 8995759.49,
+      "high_output_usd": 8995759.49,
+      "impact_usd_delta": 0.0,
+      "explanation": "Afecta el valor anualmente recuperable (recoverable_value_usd) y el tiempo de repago, sin alterar la pérdida bruta anual."
+    }
+  ],
+  "warnings": []
+}
