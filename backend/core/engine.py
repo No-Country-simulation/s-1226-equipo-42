@@ -1,12 +1,16 @@
-"""Module 4: Deterministic stranded capacity estimation engine (DA-02, DA-03, EC-01)."""
+"""Module 4: Deterministic pure-float64 stranded capacity estimation engine (DA-02, EC-01)."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-import numpy as np
-
+from backend.core.constants import (
+    DEFAULT_ENGINE_CONSTANTS,
+    MODEL_VERSION,
+    EngineConstants,
+)
 from backend.core.finance import (
+    ScenarioTriplet,
     compute_financial_metrics,
     compute_kpis,
     format_range,
@@ -20,114 +24,109 @@ from backend.core.schemas import (
 )
 from backend.core.sensitivity import compute_oat_sensitivity
 
-MODEL_VERSION = "0.1.0"
 
-# Transparent physical/calibration constants (not market assumptions):
-IDEAL_PUE = 1.0
-# Maps excess PUE (PUE - 1.0) into percentage points of thermal/power-delivery overhead
-# contributing to stranded capacity (e.g., PUE 1.58 -> +5.8 percentage points, capped by unused %).
-THERMAL_OVERHEAD_FACTOR = 10.0
-
-# Reference calibration range for S-03 non-blocking informational warnings:
-REFERENCE_MIN_MW = 0.5
-REFERENCE_MAX_MW = 500.0
-
-
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CapacityScenarioResult:
-    """Raw high-precision scenario arrays [low, central, high] for capacity outputs."""
+    """Raw high-precision float64 scenario triplets (low, central, high) for capacity outputs."""
 
-    stranded_pct: np.ndarray
-    stranded_mw: np.ndarray
+    stranded_pct: ScenarioTriplet
+    stranded_mw: ScenarioTriplet
 
 
 def compute_stranded_pct_scalar(
     current_utilization_pct: float,
     utilization_benchmark_pct: float,
     pue: float,
+    constants: EngineConstants = DEFAULT_ENGINE_CONSTANTS,
 ) -> float:
-    """Compute stranded capacity percentage for a single scenario point.
+    """Compute stranded capacity percentage for a single scenario point in pure float64.
 
     Formula (v0.1.0):
         utilization_gap = max(0, utilization_benchmark_pct - current_utilization_pct)
-        thermal_overhead = max(0, pue - 1.0) * THERMAL_OVERHEAD_FACTOR
+        thermal_overhead = max(0, pue - 1.0) * thermal_penalty_factor
         stranded_pct = clamp(utilization_gap + thermal_overhead, 0, 100 - current_utilization_pct)
-
-    Properties guaranteed by construction:
-    - Always within [0, 100 - current_utilization_pct] <= 100.
-    - Collapses strictly to 0.0 when current_utilization_pct == 100.0.
-    - Monotonically non-decreasing in utilization_benchmark_pct and pue.
     """
     max_unused_pct = max(0.0, 100.0 - current_utilization_pct)
     utilization_gap = max(0.0, utilization_benchmark_pct - current_utilization_pct)
-    thermal_overhead = max(0.0, pue - IDEAL_PUE) * THERMAL_OVERHEAD_FACTOR
+    thermal_overhead = max(0.0, pue - constants.ideal_pue) * constants.thermal_penalty_factor
     raw_stranded = utilization_gap + thermal_overhead
-    return float(min(max(raw_stranded, 0.0), max_unused_pct))
+    return min(max(raw_stranded, 0.0), max_unused_pct)
+
+
+def _clamp_monotonic(values: ScenarioTriplet, upper_bound: float) -> ScenarioTriplet:
+    """Clamp to [0.0, upper_bound] while preserving 0.0 <= low <= central <= high."""
+    bound = max(0.0, upper_bound)
+    low = min(max(0.0, values[0]), bound)
+    central = min(max(low, values[1]), bound)
+    high = min(max(central, values[2]), bound)
+    return (low, central, high)
 
 
 def compute_stranded_capacity(
     inputs: EstimateInput,
     dataset: BenchmarkDataset,
+    constants: EngineConstants = DEFAULT_ENGINE_CONSTANTS,
 ) -> CapacityScenarioResult:
-    """Propagate low/central/high cooling benchmarks to stranded capacity (% and MW).
-
-    Scenario ordering:
-    - low: conservative benchmark utilization + low PUE (lowest stranded capacity)
-    - central: baseline benchmark utilization + central PUE
-    - high: ambitious benchmark utilization + high PUE (highest stranded capacity)
-    """
+    """Propagate low/central/high cooling benchmarks to stranded capacity (% and MW) in float64."""
     pue_item, util_item = dataset.get_cooling_assumptions(inputs.cooling_type)
+    max_unused_pct = max(0.0, 100.0 - inputs.current_utilization_pct)
 
-    pct_values = np.array(
-        [
-            compute_stranded_pct_scalar(
-                inputs.current_utilization_pct, util_item.low, pue_item.low
-            ),
-            compute_stranded_pct_scalar(
-                inputs.current_utilization_pct, util_item.central, pue_item.central
-            ),
-            compute_stranded_pct_scalar(
-                inputs.current_utilization_pct, util_item.high, pue_item.high
-            ),
-        ],
-        dtype=np.float64,
+    raw_pct: ScenarioTriplet = (
+        compute_stranded_pct_scalar(
+            inputs.current_utilization_pct, util_item.low, pue_item.low, constants
+        ),
+        compute_stranded_pct_scalar(
+            inputs.current_utilization_pct, util_item.central, pue_item.central, constants
+        ),
+        compute_stranded_pct_scalar(
+            inputs.current_utilization_pct, util_item.high, pue_item.high, constants
+        ),
     )
-    # Safeguard monotonicity and bounds against floating-point edge precision
-    pct_values = np.clip(pct_values, 0.0, max(0.0, 100.0 - inputs.current_utilization_pct))
-    pct_values = np.maximum.accumulate(pct_values)
+    pct_values = _clamp_monotonic(raw_pct, max_unused_pct)
 
-    mw_values = inputs.facility_mw * (pct_values / 100.0)
-    mw_values = np.clip(mw_values, 0.0, inputs.facility_mw)
-    mw_values = np.maximum.accumulate(mw_values)
+    raw_mw: ScenarioTriplet = (
+        inputs.facility_mw * (pct_values[0] / 100.0),
+        inputs.facility_mw * (pct_values[1] / 100.0),
+        inputs.facility_mw * (pct_values[2] / 100.0),
+    )
+    mw_values = _clamp_monotonic(raw_mw, inputs.facility_mw)
 
     return CapacityScenarioResult(stranded_pct=pct_values, stranded_mw=mw_values)
 
 
-def generate_range_warnings(inputs: EstimateInput) -> list[str]:
+def generate_range_warnings(
+    inputs: EstimateInput,
+    constants: EngineConstants = DEFAULT_ENGINE_CONSTANTS,
+) -> list[str]:
     """Generate non-blocking warnings when facility_mw is outside 0.5–500 MW (S-03)."""
     warnings: list[str] = []
-    if inputs.facility_mw < REFERENCE_MIN_MW:
+    if inputs.facility_mw < constants.reference_min_mw:
         warnings.append(
             f"Facility size ({inputs.facility_mw} MW) is below the typical reference calibration "
-            f"range ({REFERENCE_MIN_MW}–{REFERENCE_MAX_MW} MW). Interpret small edge-site "
-            "economics with caution."
+            f"range ({constants.reference_min_mw}–{constants.reference_max_mw} MW). Interpret "
+            "small edge-site economics with caution."
         )
-    elif inputs.facility_mw > REFERENCE_MAX_MW:
+    elif inputs.facility_mw > constants.reference_max_mw:
         warnings.append(
             f"Facility size ({inputs.facility_mw} MW) exceeds the typical reference calibration "
-            f"range ({REFERENCE_MIN_MW}–{REFERENCE_MAX_MW} MW). Hyperscale multi-campus economies "
-            "of scale may diverge from reference benchmarks."
+            f"range ({constants.reference_min_mw}–{constants.reference_max_mw} MW). Hyperscale "
+            "multi-campus economies of scale may diverge from reference benchmarks."
         )
     return warnings
 
 
-def run_full_estimate(inputs: EstimateInput, dataset: BenchmarkDataset) -> EstimateOutput:
+def run_full_estimate(
+    inputs: EstimateInput,
+    dataset: BenchmarkDataset,
+    constants: EngineConstants = DEFAULT_ENGINE_CONSTANTS,
+) -> EstimateOutput:
     """Orchestrate deterministic estimation: capacity, finance, KPIs, sensitivity, and warnings."""
-    capacity = compute_stranded_capacity(inputs, dataset)
+    capacity = compute_stranded_capacity(inputs, dataset, constants)
     finance = compute_financial_metrics(
         stranded_mw=capacity.stranded_mw,
         cooling_type=inputs.cooling_type,
         dataset=dataset,
+        constants=constants,
     )
 
     stranded_pct_range: RangeValue = format_range(
@@ -139,7 +138,7 @@ def run_full_estimate(inputs: EstimateInput, dataset: BenchmarkDataset) -> Estim
     stranded_mw_range: RangeValue = format_range(
         capacity.stranded_mw,
         unit="MW",
-        decimals=4,
+        decimals=2,
         max_bound=inputs.facility_mw,
     )
     annual_loss_range: RangeValue = format_range(
@@ -147,15 +146,20 @@ def run_full_estimate(inputs: EstimateInput, dataset: BenchmarkDataset) -> Estim
         unit="USD/year",
         decimals=2,
     )
-    # Guarantee recoverable_value_usd <= annual_financial_loss_usd even after rounding
-    rec_raw = np.minimum(finance.recoverable_value_usd, finance.annual_financial_loss_usd)
+    # Guarantee recoverable_value_usd <= annual_financial_loss_usd even after final rounding
+    rec_raw: ScenarioTriplet = (
+        min(finance.recoverable_value_usd[0], finance.annual_financial_loss_usd[0]),
+        min(finance.recoverable_value_usd[1], finance.annual_financial_loss_usd[1]),
+        min(finance.recoverable_value_usd[2], finance.annual_financial_loss_usd[2]),
+    )
     recoverable_range: RangeValue = format_range(
         rec_raw,
         unit="USD/year",
         decimals=2,
-        upper_per_scenario=np.array(
-            [annual_loss_range.low, annual_loss_range.central, annual_loss_range.high],
-            dtype=np.float64,
+        upper_per_scenario=(
+            annual_loss_range.low,
+            annual_loss_range.central,
+            annual_loss_range.high,
         ),
     )
     recovery_months_range: RangeValue = format_range(
@@ -167,13 +171,13 @@ def run_full_estimate(inputs: EstimateInput, dataset: BenchmarkDataset) -> Estim
     kpis = compute_kpis(
         inputs=inputs,
         stranded_mw_raw=capacity.stranded_mw,
-        stranded_mw_central_formatted=stranded_mw_range.central,
         annual_loss_raw=finance.annual_financial_loss_usd,
         dataset=dataset,
     )
 
-    sensitivity = compute_oat_sensitivity(inputs=inputs, dataset=dataset)
-    warnings = generate_range_warnings(inputs)
+    sensitivity = compute_oat_sensitivity(inputs=inputs, dataset=dataset, constants=constants)
+    warnings = generate_range_warnings(inputs, constants)
+    assumptions_used = dataset.get_used_assumption_ids(inputs.cooling_type)
 
     outputs = EstimateOutputs(
         stranded_capacity_pct=stranded_pct_range,
@@ -187,6 +191,7 @@ def run_full_estimate(inputs: EstimateInput, dataset: BenchmarkDataset) -> Estim
         model_version=MODEL_VERSION,
         dataset_version=dataset.metadata.dataset_version,
         dataset_status=dataset.metadata.status,
+        assumptions_used=assumptions_used,
         inputs=inputs,
         outputs=outputs,
         kpis=kpis,

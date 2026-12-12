@@ -1,13 +1,12 @@
-"""FastAPI application composition root (DA-01, DA-03, EC-02, RNF10)."""
+"""FastAPI application composition root (DA-01, DA-03, EC-02, RNF10, OCI proxy-aware)."""
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
-import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -17,70 +16,64 @@ from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
+from backend.api.config import ApiSettings, load_settings
 from backend.api.middleware import PrivacySafeLoggingMiddleware
 from backend.api.routes import build_v1_router
-from backend.core.engine import MODEL_VERSION
-from backend.core.loader import (
-    BenchmarkRepository,
-    JsonBenchmarkLoader,
-    default_benchmarks_path,
-)
+from backend.core.constants import MODEL_VERSION
+from backend.core.loader import BenchmarkRepository, JsonBenchmarkLoader
 
 error_logger = logging.getLogger("stranded_capacity.error")
 
 
-def _parse_bool_env(name: str, default: bool) -> bool:
-    raw = os.getenv(name)
-    if raw is None:
-        return default
-    return raw.strip().lower() in {"1", "true", "yes", "on"}
+def extract_client_ip(request: Request) -> str:
+    """Extract real client IP behind reverse proxies (Caddy/NGINX on OCI).
+
+    Reads the first valid IP from `X-Forwarded-For` and falls back to `get_remote_address`.
+    Used strictly in-memory for rate-limiting buckets; NEVER logged with operator inputs.
+    """
+    forwarded_for = request.headers.get("X-Forwarded-For")
+    if forwarded_for:
+        first_hop = forwarded_for.split(",", 1)[0].strip()
+        try:
+            return str(ipaddress.ip_address(first_hop))
+        except ValueError:
+            pass
+    return get_remote_address(request)
 
 
-def _parse_cors_origins() -> list[str]:
-    raw = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
-    origins = [origin.strip() for origin in raw.split(",") if origin.strip()]
-    return origins or ["http://localhost:5173"]
-
-
-def _resolve_benchmarks_path() -> Path:
-    configured = os.getenv("BENCHMARKS_PATH")
-    if configured:
-        return Path(configured)
-    return default_benchmarks_path()
-
-
-def _configure_logging() -> None:
-    level_name = os.getenv("LOG_LEVEL", "INFO").upper()
-    level = getattr(logging, level_name, logging.INFO)
+def _configure_logging(level_name: str) -> None:
+    level = getattr(logging, level_name.upper(), logging.INFO)
     logging.basicConfig(level=level, format="%(message)s")
 
 
 def create_app(
     *,
+    settings: ApiSettings | None = None,
     benchmark_repo: BenchmarkRepository | None = None,
     rate_limit_enabled: bool | None = None,
     rate_limit_per_minute: int | None = None,
 ) -> FastAPI:
     """Create and wire the stateless FastAPI application with injected dependencies."""
-    _configure_logging()
+    cfg = settings or load_settings()
+    _configure_logging(cfg.log_level)
 
-    repo: BenchmarkRepository = benchmark_repo or JsonBenchmarkLoader(_resolve_benchmarks_path())
+    repo: BenchmarkRepository = benchmark_repo or JsonBenchmarkLoader(
+        cfg.resolved_benchmarks_path()
+    )
     rl_enabled = (
-        rate_limit_enabled
-        if rate_limit_enabled is not None
-        else _parse_bool_env("RATE_LIMIT_ENABLED", True)
+        rate_limit_enabled if rate_limit_enabled is not None else cfg.rate_limit_enabled
     )
     rl_per_min = (
         rate_limit_per_minute
         if rate_limit_per_minute is not None
-        else int(os.getenv("RATE_LIMIT_PER_MINUTE", "60"))
+        else cfg.rate_limit_per_minute
     )
     rate_limit_rule = f"{rl_per_min}/minute"
-    limiter = Limiter(key_func=get_remote_address, enabled=rl_enabled)
+    limiter = Limiter(key_func=extract_client_ip, enabled=rl_enabled)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-        # Load and validate benchmarks.json once at startup into memory (DA-03)
+        # Load and validate benchmarks.json once at startup into immutable memory (DA-03)
         application.state.benchmarks = repo.load()
         yield
 
@@ -98,7 +91,7 @@ def create_app(
 
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=_parse_cors_origins(),
+        allow_origins=cfg.parsed_cors_origins(),
         allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Content-Type", "X-Request-ID"],
@@ -109,7 +102,7 @@ def create_app(
     async def validation_exception_handler(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
-        # Sanitized details: never echo back user input values or internal stack traces (EC-02)
+        # Sanitized details: never echo back user input values, paths, or stack traces (EC-02)
         details = [
             {
                 "field": ".".join(str(part) for part in err.get("loc", ())),
@@ -148,12 +141,12 @@ def create_app(
 
     @application.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-        trace_id = getattr(request.state, "trace_id", "unknown")
+        request_id = getattr(request.state, "request_id", "unknown")
         error_logger.error(
             json.dumps(
                 {
                     "event": "unhandled_exception",
-                    "trace_id": trace_id,
+                    "request_id": request_id,
                     "method": request.method,
                     "path": request.url.path,
                     "error_type": type(exc).__name__,
