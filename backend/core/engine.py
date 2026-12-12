@@ -14,6 +14,7 @@ from backend.core.finance import (
     compute_financial_metrics,
     compute_kpis,
     format_range,
+    require_finite,
 )
 from backend.core.schemas import (
     BenchmarkDataset,
@@ -50,6 +51,7 @@ def compute_stranded_pct_scalar(
     utilization_gap = max(0.0, utilization_benchmark_pct - current_utilization_pct)
     thermal_overhead = max(0.0, pue - constants.ideal_pue) * constants.thermal_penalty_factor
     raw_stranded = utilization_gap + thermal_overhead
+    require_finite(max_unused_pct, utilization_gap, thermal_overhead, raw_stranded)
     return min(max(raw_stranded, 0.0), max_unused_pct)
 
 
@@ -89,6 +91,7 @@ def compute_stranded_capacity(
         inputs.facility_mw * (pct_values[1] / 100.0),
         inputs.facility_mw * (pct_values[2] / 100.0),
     )
+    require_finite(*raw_mw)
     mw_values = _clamp_monotonic(raw_mw, inputs.facility_mw)
 
     return CapacityScenarioResult(stranded_pct=pct_values, stranded_mw=mw_values)

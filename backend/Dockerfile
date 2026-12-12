@@ -1,4 +1,4 @@
-# Multi-stage production Dockerfile (non-root, proxy-aware) — OCI / Cloud Run / Render / Railway
+# Multi-stage production Dockerfile (non-root, trusted-proxy, single-worker) — OCI / Cloud Run / Render
 FROM python:3.12-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -20,8 +20,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     BENCHMARKS_PATH="/app/data/benchmarks.json" \
     RATE_LIMIT_PER_MINUTE="60" \
     RATE_LIMIT_ENABLED="true" \
-    LOG_LEVEL="INFO" \
-    PORT="8000"
+    RATE_LIMIT_STORAGE_URI="memory://" \
+    TRUSTED_PROXIES="127.0.0.1,::1" \
+    FORWARDED_ALLOW_IPS="127.0.0.1" \
+    LOG_LEVEL="INFO"
 
 RUN groupadd --gid 10001 appgroup \
     && useradd --uid 10001 --gid appgroup --shell /usr/sbin/nologin --create-home appuser
@@ -39,6 +41,6 @@ USER appuser
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD python -c "import os, urllib.request; port = os.getenv('PORT', '8000'); urllib.request.urlopen(f'http://127.0.0.1:{port}/api/v1/health', timeout=3)"
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"
 
-CMD ["sh", "-c", "uvicorn backend.api.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips=\"*\" --no-access-log"]
+CMD ["sh", "-c", "exec uvicorn backend.api.main:app --host 0.0.0.0 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips \"$FORWARDED_ALLOW_IPS\" --no-access-log"]

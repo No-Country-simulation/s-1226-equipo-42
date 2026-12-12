@@ -9,8 +9,13 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from backend.api.main import create_app
+from backend.core.constants import MAX_SAFE_FACILITY_MW, NumericOverflowError
 from backend.core.engine import run_full_estimate
-from backend.core.finance import compute_annual_loss_scalar, compute_financial_metrics
+from backend.core.finance import (
+    compute_annual_loss_scalar,
+    compute_financial_metrics,
+    require_finite,
+)
 from backend.core.loader import JsonBenchmarkLoader, default_benchmarks_path
 from backend.core.schemas import CoolingType, EstimateInput, RangeValue
 
@@ -158,6 +163,35 @@ def test_finance_high_only_recoverable_branch_and_zero_scalar() -> None:
     assert fin.estimated_recovery_time_months[0] == 0.0
     assert fin.estimated_recovery_time_months[1] == 0.0
     assert fin.estimated_recovery_time_months[2] > 0.0
+
+
+def test_numeric_overflow_guards_detect_inf_and_nan() -> None:
+    with pytest.raises(NumericOverflowError):
+        require_finite(1.0, math.inf)
+    with pytest.raises(NumericOverflowError):
+        require_finite(math.nan)
+    with pytest.raises(NumericOverflowError):
+        compute_annual_loss_scalar(1e308, 1e10, 0.08, 1.5)
+
+
+def test_max_safe_facility_mw_boundary_accepted_and_above_rejected() -> None:
+    res = run_full_estimate(
+        EstimateInput(
+            facility_mw=MAX_SAFE_FACILITY_MW,
+            current_utilization_pct=55.0,
+            cooling_type="air-cooled",
+        ),
+        DATASET,
+    )
+    assert len(res.warnings) == 1
+    assert math.isfinite(res.outputs.annual_financial_loss_usd.high)
+
+    with pytest.raises(ValidationError):
+        EstimateInput(
+            facility_mw=MAX_SAFE_FACILITY_MW + 1.0,
+            current_utilization_pct=55.0,
+            cooling_type="air-cooled",
+        )
 
 
 def test_range_value_rejects_inverted_bounds() -> None:

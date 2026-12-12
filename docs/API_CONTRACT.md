@@ -8,10 +8,13 @@
 ---
 
 ## Políticas Transversales
-1. **Privacidad (`EC-02` / `RNF8`):** La API es 100% stateless. Ningún endpoint persiste inputs del operador ni registra valores del payload en logs o trazas de error.
-2. **Headers Defensivos y No-Cache:** Todas las respuestas incluyen `X-Request-ID` (UUID de correlación), `X-Content-Type-Options: nosniff` y `X-Frame-Options: DENY`. Específicamente `POST /api/v1/estimate` es stateless y devuelve **`Cache-Control: no-store`** para impedir caché intermedio de estimaciones del operador.
-3. **Rate Limiting Proxy-Aware (`RNF10`):** `POST /api/v1/estimate` está limitado a `60/minute` por cliente real (configurable vía `RATE_LIMIT_PER_MINUTE`), extrayendo la primera IP válida de `X-Forwarded-For` detrás de proxies inversos (Caddy/NGINX en OCI) con fallback a la IP remota. Al exceder el límite responde `429 Too Many Requests`.
-4. **Errores limpios:** Ninguna respuesta de error (`422`, `429`, `500`) expone stack traces, rutas locales del servidor, versiones internas ni ecos de los valores ingresados por el usuario.
+1. **Privacidad (`EC-02` / `RNF8`):** La API es 100% stateless. Ningún endpoint persiste inputs del operador ni registra valores del payload ni IPs de clientes en logs de aplicación (incluyendo eventos `429` de SlowAPI y excepciones `500`).
+2. **Frontera ASGI, Headers Defensivos y CORS en `500`:** El middleware ASGI puro (`SecurityPrivacyASGIMiddleware`) se monta **por dentro** de `CORSMiddleware`. Todas las respuestas —incluyendo `422`, `429` y errores internos `500`— garantizan `X-Request-ID`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` y conservan `Access-Control-Allow-Origin` para orígenes permitidos. Específicamente `POST /api/v1/estimate` es stateless y devuelve **`Cache-Control: no-store`** en todos los estados (`200`, `422`, `429`, `500`).
+3. **Rate Limiting Trusted-Proxy & Despliegue OCI (`RNF10`):**
+   - `POST /api/v1/estimate` está limitado a `60/minute` por cliente (configurable vía `RATE_LIMIT_PER_MINUTE`).
+   - **Política anti-spoofing (`TRUSTED_PROXIES` / `FORWARDED_ALLOW_IPS`):** En acceso directo (peer fuera de `TRUSTED_PROXIES`, por defecto `127.0.0.1,::1`) se ignora completamente `X-Forwarded-For`. Solo cuando el peer directo pertenece a `TRUSTED_PROXIES` (IP o CIDR, p. ej. Caddy/NGINX en OCI con `FORWARDED_ALLOW_IPS="127.0.0.1"`), se recorre `X-Forwarded-For` de **derecha a izquierda**, descartando proxies confiables hasta obtener el primer IP válido no confiable.
+   - **Despliegue single-worker y escalado:** El contenedor Docker ejecuta explícitamente `--workers 1` con almacenamiento en memoria (`RATE_LIMIT_STORAGE_URI=memory://`). Si se escala a múltiples workers o réplicas, configurar `RATE_LIMIT_STORAGE_URI` apuntando a un backend compartido (por ejemplo `redis://host:6379/0`).
+4. **Errores limpios:** Ninguna respuesta de error (`422`, `429`, `500`) expone stack traces, rutas locales del servidor, versiones internas, valores del usuario ni nombres de campos desconocidos (`extra_forbidden` se sanitiza como `unknown_field`).
 
 ---
 
@@ -80,7 +83,7 @@ Ejecuta el motor cuantitativo determinístico (`low / central / high` en `float6
 ### Request Body
 | Campo | Tipo | Regla de validación | Descripción |
 | :--- | :--- | :--- | :--- |
-| `facility_mw` | `number` | `> 0` (finito). Rango de referencia: `0.5` a `500` MW (fuera de rango agrega `warnings` sin fallar). | Capacidad eléctrica contratada/instalada del facility en MW. |
+| `facility_mw` | `number` | `0 < x <= 1,000,000` (finito; tope seguro de 1 TW contra overflow `float64`). Rango de referencia: `0.5` a `500` MW (fuera de rango agrega `warnings` sin fallar). | Capacidad eléctrica contratada/instalada del facility en MW. |
 | `current_utilization_pct` | `number` | `0 <= x <= 100` (finito) | Utilización eléctrica aproximada actual en porcentaje. |
 | `cooling_type` | `string` | Enum: `"air-cooled" \| "liquid-cooled" \| "hybrid"` | Arquitectura principal de refrigeración del data center. |
 
@@ -263,9 +266,9 @@ Ejecuta el motor cuantitativo determinístico (`low / central / high` en `float6
 ```json
 {
   "error": {
-    "code": "INTERNAL_ERROR",
+    "code": "INTERNAL_SERVER_ERROR",
     "message": "An unexpected internal error occurred.",
-    "details": []
+    "request_id": "550e8400-e29b-41d4-a716-446655440000"
   }
 }
 ```
