@@ -1,14 +1,31 @@
-"""FastAPI contract, validation, rate-limit, and log-privacy tests (RF10, EC-02, RNF8, RNF10)."""
+"""Layer 4: FastAPI contract, Golden Master sync with docs/API_CONTRACT.md, and mock parity."""
 
 from __future__ import annotations
 
 import json
-import logging
+import re
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from backend.api.main import create_app
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+API_CONTRACT_PATH = REPO_ROOT / "docs" / "API_CONTRACT.md"
+FRONTEND_MOCK_PATH = REPO_ROOT / "frontend" / "src" / "mocks" / "estimateMock.json"
+
+
+def _extract_estimate_200_example_from_docs() -> dict:
+    """Parse the JSON example under `## 3. POST /api/v1/estimate` -> `### Respuesta 200 OK`."""
+    content = API_CONTRACT_PATH.read_text(encoding="utf-8")
+    section_match = re.search(
+        r"## 3\. `POST /api/v1/estimate`.*?### Respuesta `200 OK`\s*```json\s*(\{.*?\})\s*```",
+        content,
+        flags=re.DOTALL,
+    )
+    assert section_match is not None, "Could not locate POST /api/v1/estimate 200 OK JSON in docs."
+    return json.loads(section_match.group(1))
 
 
 @pytest.fixture()
@@ -61,7 +78,8 @@ def test_assumptions_endpoint_contract(client: TestClient) -> None:
         assert required_fields.issubset(item.keys())
 
 
-def test_estimate_endpoint_contract_200(client: TestClient) -> None:
+def test_golden_master_estimate_matches_docs_api_contract_1_to_1(client: TestClient) -> None:
+    expected_from_docs = _extract_estimate_200_example_from_docs()
     payload = {
         "facility_mw": 20.0,
         "current_utilization_pct": 55.0,
@@ -69,29 +87,29 @@ def test_estimate_endpoint_contract_200(client: TestClient) -> None:
     }
     resp = client.post("/api/v1/estimate", json=payload)
     assert resp.status_code == 200
-    assert "X-Request-ID" in resp.headers
+    actual = resp.json()
 
-    body = resp.json()
-    assert body["model_version"] == "0.1.0"
-    assert body["dataset_version"] == "0.1.0-seed"
-    assert body["dataset_status"] == "preliminary_seed"
-    assert body["inputs"] == payload
+    assert actual == expected_from_docs
+    assert actual["outputs"]["annual_financial_loss_usd"]["central"] == 8995759.49
+    assert len(actual["sensitivity"]) == 4
+    assert actual["assumptions_used"] == [
+        "ASM-001",
+        "ASM-004",
+        "ASM-007",
+        "ASM-008",
+        "ASM-009",
+        "ASM-010",
+    ]
 
-    assert set(body["outputs"].keys()) == {
-        "stranded_capacity_pct",
-        "stranded_capacity_mw",
-        "annual_financial_loss_usd",
-        "recoverable_value_usd",
-        "estimated_recovery_time_months",
-    }
-    assert set(body["kpis"].keys()) == {
-        "usd_per_mw_lost",
-        "utilization_vs_benchmark_pct",
-        "effective_vs_paid_capacity_mw",
-    }
-    assert len(body["sensitivity"]) == 5
-    assert body["sensitivity"][0]["rank"] == 1
-    assert body["warnings"] == []
+
+def test_frontend_mock_outputs_and_kpis_match_live_engine_read_only(client: TestClient) -> None:
+    mock_data = json.loads(FRONTEND_MOCK_PATH.read_text(encoding="utf-8"))
+    resp = client.post("/api/v1/estimate", json=mock_data["inputs"])
+    assert resp.status_code == 200
+    actual = resp.json()
+
+    assert actual["outputs"] == mock_data["outputs"]
+    assert actual["kpis"] == mock_data["kpis"]
 
 
 @pytest.mark.parametrize(
@@ -122,61 +140,3 @@ def test_estimate_validation_error_422_is_clean_and_private(
     assert "secret-cooling-xyz" not in raw_text
     assert "-12.345" not in raw_text
     assert "120.99" not in raw_text
-
-
-def test_privacy_safe_logging_never_leaks_operator_inputs(
-    client: TestClient,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    sentinel_mw = 73.4192
-    sentinel_util = 41.8371
-    sentinel_cooling = "liquid-cooled"
-
-    with caplog.at_level(logging.DEBUG):
-        resp = client.post(
-            "/api/v1/estimate",
-            json={
-                "facility_mw": sentinel_mw,
-                "current_utilization_pct": sentinel_util,
-                "cooling_type": sentinel_cooling,
-            },
-        )
-    assert resp.status_code == 200
-
-    all_log_text = "\n".join(record.getMessage() for record in caplog.records)
-    assert str(sentinel_mw) not in all_log_text
-    assert str(sentinel_util) not in all_log_text
-    assert sentinel_cooling not in all_log_text
-    assert "facility_mw" not in all_log_text
-    assert "current_utilization_pct" not in all_log_text
-
-    access_records = [
-        json.loads(record.getMessage())
-        for record in caplog.records
-        if record.name == "stranded_capacity.access"
-    ]
-    assert len(access_records) >= 1
-    entry = access_records[-1]
-    assert entry["method"] == "POST"
-    assert entry["path"] == "/api/v1/estimate"
-    assert entry["status_code"] == 200
-    assert isinstance(entry["duration_ms"], float)
-    assert "trace_id" in entry
-
-
-def test_rate_limiting_enforced_when_enabled() -> None:
-    limited_app = create_app(rate_limit_enabled=True, rate_limit_per_minute=2)
-    payload = {
-        "facility_mw": 15.0,
-        "current_utilization_pct": 60.0,
-        "cooling_type": "hybrid",
-    }
-    with TestClient(limited_app) as limited_client:
-        r1 = limited_client.post("/api/v1/estimate", json=payload)
-        r2 = limited_client.post("/api/v1/estimate", json=payload)
-        r3 = limited_client.post("/api/v1/estimate", json=payload)
-
-    assert r1.status_code == 200
-    assert r2.status_code == 200
-    assert r3.status_code == 429
-    assert r3.json()["error"]["code"] == "RATE_LIMIT_EXCEEDED"

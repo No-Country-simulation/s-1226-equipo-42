@@ -1,4 +1,4 @@
-"""Tests for decoupled benchmark loading and strict Pydantic validation (DA-03)."""
+"""Layer 2: Fail-fast benchmark loader, immutability, and RNF4 spread validation tests."""
 
 from __future__ import annotations
 
@@ -7,8 +7,16 @@ import json
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
-from backend.core.loader import BenchmarkLoadError, JsonBenchmarkLoader, default_benchmarks_path
+from backend.core.constants import MAX_RNF4_SPREAD_RATIO
+from backend.core.loader import (
+    BenchmarkLoadError,
+    JsonBenchmarkLoader,
+    default_benchmarks_path,
+    validate_rnf4_spread,
+)
+from backend.core.schemas import RangeValue
 
 
 def _read_seed_raw() -> dict:
@@ -16,8 +24,10 @@ def _read_seed_raw() -> dict:
         return json.load(handle)
 
 
-def test_load_default_benchmarks_and_cache() -> None:
+def test_load_default_benchmarks_cache_and_immutability() -> None:
     loader = JsonBenchmarkLoader(default_benchmarks_path())
+    assert loader.file_path == default_benchmarks_path()
+
     first = loader.load()
     second = loader.load()
 
@@ -27,6 +37,18 @@ def test_load_default_benchmarks_and_cache() -> None:
     assert len(first.assumptions) == 10
     assert all(item.status == "preliminary_seed" for item in first.assumptions)
     assert all(item.confidence == "preliminary" for item in first.assumptions)
+
+    # Frozen models cannot be mutated in memory across requests
+    with pytest.raises(ValidationError):
+        first.metadata = first.metadata  # type: ignore[misc]
+    with pytest.raises(ValidationError):
+        first.assumptions[0].central = 999.0  # type: ignore[misc]
+    rv = RangeValue(low=1.0, central=2.0, high=3.0, unit="%")
+    with pytest.raises(ValidationError):
+        rv.central = 5.0  # type: ignore[misc]
+
+    # RNF4 spread gate passes on v0.1.0-seed
+    validate_rnf4_spread(first, max_spread_ratio=MAX_RNF4_SPREAD_RATIO)
 
     reloaded = loader.reload()
     assert reloaded is not first
@@ -50,7 +72,6 @@ def test_reject_malformed_json(tmp_path: Path) -> None:
 
 def test_reject_inverted_range(tmp_path: Path) -> None:
     data = copy.deepcopy(_read_seed_raw())
-    # Invert low > central on ASM-001
     data["assumptions"][0]["low"] = 1.90
     data["assumptions"][0]["central"] = 1.58
     data["assumptions"][0]["high"] = 1.75
@@ -105,6 +126,33 @@ def test_reject_duplicate_assumption_id(tmp_path: Path) -> None:
     bad_file.write_text(json.dumps(data), encoding="utf-8")
 
     with pytest.raises(BenchmarkLoadError, match="validation failed"):
+        JsonBenchmarkLoader(bad_file).load()
+
+
+def test_reject_duplicate_variable_name(tmp_path: Path) -> None:
+    data = copy.deepcopy(_read_seed_raw())
+    data["assumptions"][1]["variable"] = data["assumptions"][0]["variable"]
+
+    bad_file = tmp_path / "dup_var.json"
+    bad_file.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(BenchmarkLoadError, match="validation failed"):
+        JsonBenchmarkLoader(bad_file).load()
+
+
+def test_reject_rnf4_excessive_spread_ratio(tmp_path: Path) -> None:
+    data = copy.deepcopy(_read_seed_raw())
+    # Set high/low = 4.0 > MAX_RNF4_SPREAD_RATIO (3.5) on ASM-010
+    for item in data["assumptions"]:
+        if item["id"] == "ASM-010":
+            item["low"] = 100000.0
+            item["central"] = 250000.0
+            item["high"] = 400000.0
+
+    bad_file = tmp_path / "rnf4_wide.json"
+    bad_file.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(BenchmarkLoadError, match="RNF4 spread validation failed"):
         JsonBenchmarkLoader(bad_file).load()
 
 
