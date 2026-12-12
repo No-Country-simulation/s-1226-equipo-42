@@ -5,7 +5,7 @@
     "status": "preliminary_seed",
     "last_updated": "2026-12-12",
     "maintainer": "Cami — Data Science & Dominio (Equipo 42)",
-    "notes": "Valores candidatos con fuentes publicas (S2-01). Aun NO verificados pagina por pagina contra el PDF original, por eso el estado sigue en preliminary_seed. Unidades: los MW son capacidad de TI (potencia disponible para equipos de TI, sin refrigeracion); la utilizacion es consumo promedio de TI / capacidad de TI (DEC-02). El costo por MW varado se valua a precio de alquiler de mercado (DEC-01). La utilizacion de referencia es la misma para los tres tipos de cooling (DEC-04). El costo de implementacion (ASM-010) se calibro con casos documentados por DOE/LBNL (DEC-05). Detalle de fuentes y decisiones: data/FUENTES_Y_VALORES_CANDIDATOS.md y data/benchmarks_candidatos_v0.1.json."
+    "notes": "Valores candidatos con fuentes publicas (S2-01). Aun NO verificados pagina por pagina contra el PDF original, por eso el estado sigue en preliminary_seed. Unidades: los MW son capacidad de TI (potencia disponible para equipos de TI, sin refrigeracion); la utilizacion es consumo promedio de TI / capacidad de TI (DEC-02). El costo por MW varado se valua a precio de alquiler de mercado (DEC-01). La utilizacion de referencia es la misma para los tres tipos de cooling (DEC-04). El costo de implementacion (ASM-010) se calibro con casos documentados por DOE/LBNL (DEC-05). PUE por cooling actualizado con LBNL 2024, Figura 4.5 (DEC-07). Detalle de fuentes y decisiones: data/FUENTES_Y_VALORES_CANDIDATOS.md y data/benchmarks_candidatos_v0.1.json."
   },
   "assumptions": [
     {
@@ -14,47 +14,47 @@
       "cooling_type": "air-cooled",
       "low": 1.38,
       "central": 1.54,
-      "high": 2.0,
+      "high": 1.91,
       "unit": "ratio",
-      "source": "Central: Uptime Institute, Global Data Center Survey 2025 (promedio global). Bajo: NVIDIA/Vertiv, paper ASME 'PUE Analysis of a High-Density Air-Liquid Hybrid Cooled Data Center' (caso 100 % aire). Alto: LBNL-1005775 (2016), data centers tradicionales 1,6-2,35.",
+      "source": "Bajo: NVIDIA/Vertiv, paper ASME (caso 100 % aire, PUE 1,38). Central: Uptime Institute, Global Data Center Survey 2025 (promedio global 1,54). Alto: LBNL, 2024 United States Data Center Energy Usage Report (LBNL-2001637), Figura 4.5 (p. 46): PUE agregado simulado 2023 = 1,91 data centers chicos; 1,68 medianos y colocation; 1,22 hiperescala; 1,14 especializados en IA (refrigeracion liquida).",
       "year": 2025,
       "geography": "Global",
       "confidence": "medium",
       "status": "preliminary_seed",
-      "justification": "PUE = energia total del facility / energia de TI (The Green Grid). El central es el promedio global reportado por Uptime (sin cambios por sexto ano). El alto se acota a 2,0 dentro del rango de LBNL para data centers tradicionales.",
-      "limitations": "Encuesta global, no solo EE. UU. Varia con el clima y la antiguedad del facility. Pendiente verificar pagina en cada PDF."
+      "justification": "El central es el promedio global reportado por Uptime. El alto es el PUE simulado por LBNL para data centers chicos (1,91), que en su mayoria se refrigeran por aire; reemplaza el 2,0 anterior, que no tenia una fuente directa.",
+      "limitations": "Encuesta global (Uptime) y simulacion de EE. UU. (LBNL). Varia con el clima, el tamano y la antiguedad del facility. El valor de LBNL se leyo del grafico."
     },
     {
       "id": "ASM-002",
       "variable": "pue_liquid_cooled",
       "cooling_type": "liquid-cooled",
       "low": 1.1,
-      "central": 1.25,
-      "high": 1.4,
+      "central": 1.14,
+      "high": 1.18,
       "unit": "ratio",
-      "source": "Supuesto del equipo acotado por: Google, Data center efficiency (PUE de flota 1,09, 2024-2025) y NVIDIA/Vertiv, paper ASME (PUE 1,34 con ~75 % de la carga en liquido).",
-      "year": 2025,
-      "geography": "Global",
-      "confidence": "low",
+      "source": "LBNL, 2024 United States Data Center Energy Usage Report (LBNL-2001637), Figura 4.5 (p. 46): PUE agregado simulado 2023 = 1,91 data centers chicos; 1,68 medianos y colocation; 1,22 hiperescala; 1,14 especializados en IA (refrigeracion liquida). Bajo y alto: extremos del rango de esa categoria en el grafico (aprox. 1,10-1,18).",
+      "year": 2023,
+      "geography": "United States",
+      "confidence": "medium",
       "status": "preliminary_seed",
-      "justification": "No hay una fuente publica de PUE especifica para refrigeracion liquida. El bajo se acerca al piso de los hiperescaladores y el alto al caso mayormente liquido de NVIDIA/Vertiv.",
-      "limitations": "Supuesto del equipo. Segun NVIDIA/Vertiv, el PUE no es buena metrica para comparar liquido y aire porque el liquido modifica numerador y denominador."
+      "justification": "LBNL modela los data centers especializados en IA con refrigeracion liquida; su PUE agregado central es 1,14. La Figura 4.4 del mismo informe muestra los sistemas de IT liquid cooling en torno a 1,08-1,15.",
+      "limitations": "Valores simulados, no medidos, y leidos de un grafico (aproximados). Corresponden a instalaciones grandes y nuevas; un operador chico con refrigeracion liquida probablemente tenga un PUE mayor."
     },
     {
       "id": "ASM-003",
       "variable": "pue_hybrid",
       "cooling_type": "hybrid",
-      "low": 1.2,
-      "central": 1.4,
-      "high": 1.6,
+      "low": 1.18,
+      "central": 1.34,
+      "high": 1.54,
       "unit": "ratio",
-      "source": "Supuesto del equipo: valores intermedios entre ASM-001 (aire) y ASM-002 (liquido).",
-      "year": 2025,
+      "source": "Bajo: extremo alto del rango liquido de LBNL (Figura 4.5, aprox. 1,18). Central: NVIDIA/Vertiv, paper ASME 'PUE Analysis of a High-Density Air-Liquid Hybrid Cooled Data Center' (PUE 1,34-1,35 con ~75 % de la carga en liquido directo al chip y el resto por aire). Alto: promedio global por aire de Uptime 2025 (1,54).",
+      "year": 2023,
       "geography": "Global",
       "confidence": "low",
       "status": "preliminary_seed",
-      "justification": "Una instalacion hibrida combina ambos tipos de refrigeracion, por lo que se ubica entre los rangos de aire y liquido.",
-      "limitations": "Sin fuente directa; la proporcion real aire/liquido depende de la densidad de rack."
+      "justification": "Una instalacion hibrida (aire + liquido) se ubica entre el rango liquido y el aire promedio. El central proviene del unico estudio encontrado que modela un caso hibrido.",
+      "limitations": "No se encontraron mediciones de plantas hibridas completas; el central proviene de un estudio de fabricantes. Confianza baja."
     },
     {
       "id": "ASM-004",

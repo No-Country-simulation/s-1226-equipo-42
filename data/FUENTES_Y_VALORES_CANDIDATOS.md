@@ -24,9 +24,9 @@ Estos son los valores que hoy lee el motor. Respetan las 10 variables del esquem
 
 | ID | Variable | Bajo | Central | Alto | Unidad | Fuente | Confianza |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| ASM-001 | pue\_air\_cooled | 1,38 | 1,54 | 2,0 | ratio | Uptime 2025; NVIDIA/Vertiv; LBNL 2016 | Media |
-| ASM-002 | pue\_liquid\_cooled | 1,10 | 1,25 | 1,40 | ratio | Supuesto acotado por Google y NVIDIA/Vertiv | Baja |
-| ASM-003 | pue\_hybrid | 1,20 | 1,40 | 1,60 | ratio | Supuesto (intermedio) | Baja |
+| ASM-001 | pue\_air\_cooled | 1,38 | 1,54 | 1,91 | ratio | Uptime 2025; NVIDIA/Vertiv; LBNL 2024 Fig. 4.5 | Media |
+| ASM-002 | pue\_liquid\_cooled | 1,10 | 1,14 | 1,18 | ratio | LBNL 2024 Fig. 4.5 (IA especializada, refrigeración líquida) | Media |
+| ASM-003 | pue\_hybrid | 1,18 | 1,34 | 1,54 | ratio | Entre LBNL líquido (1,18) y Uptime aire (1,54); central NVIDIA/Vertiv híbrido | Baja |
 | ASM-004 a 006 | utilization\_benchmark (aire, líquido, híbrido) | 65 | 72,5 | 80 | % | Microsoft Flex (ISCA 2021) | Media |
 | ASM-007 | electricity\_cost\_kwh | 0,0837 | 0,11 | 0,1387 | USD/kWh | EIA, Tabla 5.3 | Alta |
 | ASM-008 | annual\_infra\_cost\_per\_mw | 1.920.000 | 2.355.000 | 3.300.000 | USD/MW-año | CBRE (DEC-01) | Media |
@@ -54,13 +54,27 @@ Referencia externa: casos documentados por DOE/LBNL con recuperación de 1 a 3,3
 
 **Limitaciones de ASM-010:** casos de data centers chicos (143 y 616 kW), en dólares de 2009–2015 sin ajuste por inflación, en instalaciones de gobierno y laboratorio. Por economía de escala, puede sobrestimar el costo en facilities grandes.
 
+## PUE por tipo de cooling: actualización con LBNL 2024 (DEC-07)
+
+El LBNL simula el PUE de los data centers de EE. UU. en 2023 (Figura 4.5, p. 46 del informe LBNL-2001637, verificada en el PDF): **1,91** en data centers chicos, **1,68** en medianos y colocation, **1,22** en hiperescala y **1,14** en data centers especializados en IA con refrigeración líquida. La Figura 4.4 (p. 45) muestra los sistemas con refrigeración líquida en torno a 1,08–1,15.
+
+| Cooling | Bajo | Central | Alto | Cómo se construyó |
+| --- | --- | --- | --- | --- |
+| Aire | 1,38 | 1,54 | 1,91 | NVIDIA/Vertiv (100 % aire) / Uptime 2025 / LBNL data centers chicos |
+| Líquido | 1,10 | 1,14 | 1,18 | LBNL, IA especializada (rango leído del gráfico) |
+| Híbrido | 1,18 | 1,34 | 1,54 | Entre el alto líquido (LBNL) y el promedio aire (Uptime); central: caso híbrido de NVIDIA/Vertiv (1,34–1,35) |
+
+Con estos valores, el motor ordena correctamente los tipos de cooling (20 MW, 62 %, valor central): aire 15,9 %, híbrido 13,9 %, líquido 11,9 % de capacidad varada.
+
+**Búsqueda con DeepSeek:** se usó solo como guía. Su respuesta cita varias URL que no se pudieron verificar o que parecen inventadas (registros de Zenodo, identificadores de ScienceDirect, una URL de Statista). Además, atribuye al LBNL un rango "híbrido 1,32–1,43" que no figura en las Figuras 4.4 ni 4.5. Ninguno de esos datos se cargó en el dataset.
+
 ## 1. PUE por tipo de cooling
 
 | Cooling | Bajo | Central | Alto | Fuente | Confianza |
 | --- | --- | --- | --- | --- | --- |
-| Aire | 1,38 | 1,54 | 2,0 | Bajo: estudio NVIDIA/Vertiv (ASME), instalación modelada 100 % aire. Central: Uptime 2025 (promedio global, sin cambios por sexto año). Alto: LBNL 2016 (data centers tradicionales entre 1,6 y 2,35) | Media-alta |
-| Líquido | \[COMPLETAR\] | \[COMPLETAR\] | \[COMPLETAR\] | Sin fuente sólida; registrar como supuesto del equipo | Baja |
-| Híbrido | \[COMPLETAR\] | \[COMPLETAR\] | \[COMPLETAR\] | Supuesto del equipo, entre aire y líquido | Baja |
+| Aire | 1,38 | 1,54 | 1,91 | Bajo: estudio NVIDIA/Vertiv (ASME), instalación modelada 100 % aire. Central: Uptime 2025 (promedio global, sin cambios por sexto año). Alto: LBNL 2016 (data centers tradicionales entre 1,6 y 2,35) | Media-alta |
+| Líquido | 1,10 | 1,14 | 1,18 | Sin fuente sólida; registrar como supuesto del equipo | Baja |
+| Híbrido | 1,18 | 1,34 | 1,54 | Supuesto del equipo, entre aire y líquido | Baja |
 
 **Notas**
 
@@ -72,8 +86,8 @@ Referencia externa: casos documentados por DOE/LBNL con recuperación de 1 a 3,3
 
 | Componente | Bajo | Central | Alto | Fuente | Confianza | Limitación |
 | --- | --- | --- | --- | --- | --- | --- |
-| Varada por fragmentación (física) | 5 % | \[COMPLETAR\] | 10 % | Microsoft, paper Flex (ISCA 2021): todas las políticas evaluadas dejan menos del 10 % de la potencia provisionada varada; con Flex, menos del 5 % | Alta | Hiperescala muy optimizada; enterprise y colocation probablemente más alto |
-| Reservada sin uso (operativa) | 20 % | \[COMPLETAR\] | 40 % | Microsoft Flex: picos del 65–80 % de la potencia provisionada sin reserva. Google (Fan et al., ISCA 2007): margen estimado de 40 % | Media | Google 2007 es antiguo: usar como valor alto o histórico |
+| Varada por fragmentación (física) | 5 % | 7,5 % (punto medio, supuesto) | 10 % | Microsoft, paper Flex (ISCA 2021): todas las políticas evaluadas dejan menos del 10 % de la potencia provisionada varada; con Flex, menos del 5 % | Alta | Hiperescala muy optimizada; enterprise y colocation probablemente más alto |
+| Reservada sin uso (operativa) | 20 % | 27,5 % (= 100 % − utilización de referencia central 72,5 %) | 40 % | Microsoft Flex: picos del 65–80 % de la potencia provisionada sin reserva. Google (Fan et al., ISCA 2007): margen estimado de 40 % | Media | Google 2007 es antiguo: usar como valor alto o histórico |
 | Reservada sin uso en colocation | — | — | más de 40 % | Bisnow: los clientes usan menos del 60 % de la capacidad alquilada, según expertos | Baja | Opinión de expertos, no un estudio |
 | Servidores improductivos (comatosos) | 20 % | 25 % | 30 % | Koomey y Taylor (Stanford / Anthesis): 30 % de casi 4.000 servidores sin actividad en 6 meses o más. Uptime: entre 20 % y 30 % | Media | Datos de 2015 y 2017 |
 
@@ -163,3 +177,4 @@ Estos datos sirven para la validación del 16/12, no como parámetros del modelo
 - [BPA — Server Room Airflow Management Case Study](https://www.bpa.gov/-/media/Aep/energy-efficiency/emerging-technologies/ET-Documents/Server-Room-CaseStudy-v3.pdf)
 - [Uptime Institute Intelligence — IT power utilization](https://intelligence.uptimeinstitute.com/pdf-download/node/154771)
 - [PowerNap: Eliminating Server Idle Power (ASPLOS 2009)](https://dx.doi.org/10.1145/1508284.1508269)
+- [LBNL — 2024 United States Data Center Energy Usage Report (LBNL-2001637), Figuras 4.4 y 4.5](https://eta-publications.lbl.gov/sites/default/files/2024-12/us_data_center_energy_usage_report_lbnl-2001637.pdf)

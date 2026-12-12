@@ -1,6 +1,6 @@
 {
   "metadata": {
-    "version": "0.1.1-prototype",
+    "version": "0.1.2-prototype",
     "created": "2026-12-11",
     "status": "PROTOTIPO: valores candidatos. Ninguno fue verificado todavía contra el PDF original de su fuente (ver campo 'verified').",
     "base_currency": "USD",
@@ -42,6 +42,11 @@
         "id": "DEC-06",
         "date": "2026-12-12",
         "text": "El rango amplio de la perdida no se corrige achicando datos: se explica en ASSUMPTIONS.md y se propone Monte Carlo al motor."
+      },
+      {
+        "id": "DEC-07",
+        "date": "2026-12-12",
+        "text": "PUE por tipo de cooling actualizado con LBNL 2024 (Figura 4.5, verificada en el PDF): aire 1,38/1,54/1,91; liquido 1,10/1,14/1,18; hibrido 1,18/1,34/1,54. Los datos de DeepSeek sin fuente verificable no se usaron."
       }
     ],
     "constants": {
@@ -205,6 +210,15 @@
       "year": 2015,
       "type": "utility_case_study",
       "url": "https://www.bpa.gov/-/media/Aep/energy-efficiency/emerging-technologies/ET-Documents/Server-Room-CaseStudy-v3.pdf"
+    },
+    {
+      "id": "SRC-20",
+      "title": "2024 United States Data Center Energy Usage Report (LBNL-2001637)",
+      "publisher": "Lawrence Berkeley National Laboratory",
+      "year": 2024,
+      "type": "government_report",
+      "url": "https://eta-publications.lbl.gov/sites/default/files/2024-12/us_data_center_energy_usage_report_lbnl-2001637.pdf",
+      "note": "Figura 4.4 (p. 45) y Figura 4.5 (p. 46). Valores simulados, leidos de los graficos."
     }
   ],
   "assumptions": [
@@ -215,21 +229,21 @@
       "description": "Power Usage Effectiveness: energía total del facility / energía de TI. Se usa para sumar la refrigeración al costo de energía.",
       "low": 1.38,
       "central": 1.54,
-      "high": 2.0,
+      "high": 1.91,
       "unit": "ratio",
       "kind": "source",
       "source_ids": [
         "SRC-02",
         "SRC-01",
-        "SRC-03"
+        "SRC-20"
       ],
       "year": 2025,
       "geography": "Global",
       "confidence": "medium",
-      "justification": "Central: promedio global de la encuesta Uptime 2025. Bajo: instalación modelada 100 % aire en el estudio NVIDIA/Vertiv. Alto: data centers tradicionales en LBNL 2016 (1,6-2,35), acotado a 2,0.",
+      "justification": "Bajo: NVIDIA/Vertiv (100 % aire). Central: Uptime 2025. Alto: LBNL 2024, Figura 4.5, data centers chicos (1,91).",
       "limitations": "Encuesta global (no solo EE. UU.). Varía con el clima y la antigüedad del facility.",
-      "verified": false,
-      "page": null
+      "verified": true,
+      "page": "LBNL-2001637 Figura 4.5, p. 46 (verificado); Uptime y Vertiv pendientes"
     },
     {
       "id": "ASM-002",
@@ -237,41 +251,41 @@
       "cooling_type": "liquid-cooled",
       "description": "PUE de facilities con refrigeración líquida.",
       "low": 1.1,
-      "central": 1.25,
-      "high": 1.4,
+      "central": 1.14,
+      "high": 1.18,
       "unit": "ratio",
-      "kind": "team_assumption",
+      "kind": "source",
       "source_ids": [
-        "SRC-04",
-        "SRC-02"
+        "SRC-20"
       ],
-      "year": 2025,
-      "geography": "Global",
-      "confidence": "low",
-      "justification": "Supuesto del equipo (S-xx). Bajo cercano al piso de los hiperescaladores (Google 1,09). Alto cercano al 1,34 del estudio NVIDIA/Vertiv con 75 % de la carga en líquido.",
-      "limitations": "No hay una fuente pública sólida de PUE por tipo de cooling. Según NVIDIA/Vertiv, el PUE no es una buena métrica para comparar líquido y aire.",
-      "verified": false,
-      "page": null
+      "year": 2023,
+      "geography": "United States",
+      "confidence": "medium",
+      "justification": "LBNL 2024, Figura 4.5: PUE agregado de data centers especializados en IA (refrigeracion liquida) = 1,14, rango aprox. 1,10-1,18.",
+      "limitations": "Simulado y leido de un grafico; instalaciones grandes y nuevas.",
+      "verified": true,
+      "page": "LBNL-2001637 Figura 4.5, p. 46"
     },
     {
       "id": "ASM-003",
       "variable": "pue",
       "cooling_type": "hybrid",
       "description": "PUE de facilities con refrigeración híbrida (aire + líquido).",
-      "low": 1.2,
-      "central": 1.4,
-      "high": 1.6,
+      "low": 1.18,
+      "central": 1.34,
+      "high": 1.54,
       "unit": "ratio",
       "kind": "team_assumption",
       "source_ids": [
+        "SRC-20",
         "SRC-02",
         "SRC-01"
       ],
       "year": 2025,
       "geography": "Global",
       "confidence": "low",
-      "justification": "Supuesto del equipo (S-xx): valores intermedios entre ASM-001 y ASM-002.",
-      "limitations": "Sin fuente directa.",
+      "justification": "Entre el rango liquido (LBNL, alto 1,18) y el aire promedio (Uptime 1,54). Central: NVIDIA/Vertiv, caso hibrido 1,34-1,35.",
+      "limitations": "Sin mediciones de plantas hibridas completas.",
       "verified": false,
       "page": null
     },
