@@ -3,7 +3,8 @@
 from fastapi import APIRouter, Request
 from slowapi import Limiter
 
-from backend.core.engine import MODEL_VERSION, run_full_estimate
+from backend.core.constants import MODEL_VERSION
+from backend.core.engine import run_full_estimate
 from backend.core.schemas import (
     BenchmarkDataset,
     EstimateInput,

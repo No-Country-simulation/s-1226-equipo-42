@@ -1,11 +1,13 @@
-"""Module 5: Financial impact, recoverable value, payback time, and business KPIs."""
+"""Module 5: Pure-float64 financial impact, recoverable value, payback time, and KPIs."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-import numpy as np
-
+from backend.core.constants import (
+    DEFAULT_ENGINE_CONSTANTS,
+    EngineConstants,
+)
 from backend.core.schemas import (
     BenchmarkDataset,
     CoolingType,
@@ -16,23 +18,24 @@ from backend.core.schemas import (
     UtilizationBenchmarkKPI,
 )
 
-# Transparent physical/time conversion constants:
-KW_PER_MW = 1000.0
-HOURS_PER_YEAR = 8760.0
-MONTHS_PER_YEAR = 12.0
-
-# Transparent engineering constant (S-04):
-# Idle power draw ratio of powered infrastructure and cooling supporting stranded MW.
-IDLE_POWER_RATIO = 0.35
+ScenarioTriplet = tuple[float, float, float]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class FinancialScenarioResult:
-    """High-precision financial scenario arrays [low, central, high]."""
+    """High-precision float64 financial scenario triplets (low, central, high)."""
 
-    annual_financial_loss_usd: np.ndarray
-    recoverable_value_usd: np.ndarray
-    estimated_recovery_time_months: np.ndarray
+    annual_financial_loss_usd: ScenarioTriplet
+    recoverable_value_usd: ScenarioTriplet
+    estimated_recovery_time_months: ScenarioTriplet
+
+
+def _ensure_monotonic_non_negative(values: ScenarioTriplet) -> ScenarioTriplet:
+    """Guarantee 0.0 <= low <= central <= high in pure float64 without intermediate rounding."""
+    low = max(0.0, float(values[0]))
+    central = max(low, float(values[1]))
+    high = max(central, float(values[2]))
+    return (low, central, high)
 
 
 def compute_annual_loss_scalar(
@@ -40,41 +43,56 @@ def compute_annual_loss_scalar(
     annual_infra_cost_per_mw: float,
     electricity_cost_kwh: float,
     pue: float,
+    constants: EngineConstants = DEFAULT_ENGINE_CONSTANTS,
 ) -> float:
-    """Compute annual financial loss (USD/year) for a single scenario point.
+    """Compute annual financial loss (USD/year) for a single scenario point in float64.
 
     Formula (v0.1.0):
         infra_loss  = stranded_mw * annual_infra_cost_per_mw
-        energy_loss = stranded_mw * 1000 * 8760 * electricity_cost_kwh * pue * IDLE_POWER_RATIO
+        energy_loss = stranded_mw * 1000 * 8760 * electricity_cost_kwh * pue * idle_power_ratio
         total_loss  = infra_loss + energy_loss
     """
     if stranded_mw <= 0.0:
         return 0.0
     infra_loss = stranded_mw * annual_infra_cost_per_mw
     energy_loss = (
-        stranded_mw * KW_PER_MW * HOURS_PER_YEAR * electricity_cost_kwh * pue * IDLE_POWER_RATIO
+        stranded_mw
+        * constants.kw_per_mw
+        * constants.hours_per_year
+        * electricity_cost_kwh
+        * pue
+        * constants.default_idle_power_ratio
     )
-    return float(max(0.0, infra_loss + energy_loss))
+    return max(0.0, infra_loss + energy_loss)
 
 
 def compute_unit_loss_per_mw_scalar(
     annual_infra_cost_per_mw: float,
     electricity_cost_kwh: float,
     pue: float,
+    constants: EngineConstants = DEFAULT_ENGINE_CONSTANTS,
 ) -> float:
-    """Compute annual USD lost per stranded MW (independent of facility scale)."""
-    energy_per_mw = KW_PER_MW * HOURS_PER_YEAR * electricity_cost_kwh * pue * IDLE_POWER_RATIO
-    return float(max(0.0, annual_infra_cost_per_mw + energy_per_mw))
+    """Compute annual USD lost per stranded MW in float64 (independent of facility scale)."""
+    energy_per_mw = (
+        constants.kw_per_mw
+        * constants.hours_per_year
+        * electricity_cost_kwh
+        * pue
+        * constants.default_idle_power_ratio
+    )
+    return max(0.0, annual_infra_cost_per_mw + energy_per_mw)
 
 
 def compute_financial_metrics(
-    stranded_mw: np.ndarray,
+    stranded_mw: ScenarioTriplet,
     cooling_type: CoolingType,
     dataset: BenchmarkDataset,
+    constants: EngineConstants = DEFAULT_ENGINE_CONSTANTS,
 ) -> FinancialScenarioResult:
-    """Compute annual loss, recoverable value, and payback months across [low, central, high].
+    """Compute annual loss, recoverable value, and payback months across (low, central, high).
 
-    All assumptions are read from the validated BenchmarkDataset (DA-03).
+    All arithmetic executes in full float64 precision; no intermediate rounding is applied.
+    All market assumptions are read from the validated BenchmarkDataset (DA-03).
     """
     pue_item, _ = dataset.get_cooling_assumptions(cooling_type)
     elec = dataset.get_by_variable("electricity_cost_kwh")
@@ -82,51 +100,55 @@ def compute_financial_metrics(
     rec_share = dataset.get_by_variable("recoverable_share_pct")
     impl_cost = dataset.get_by_variable("recovery_implementation_cost_per_mw")
 
-    pue_arr = np.array([pue_item.low, pue_item.central, pue_item.high], dtype=np.float64)
-    elec_arr = np.array([elec.low, elec.central, elec.high], dtype=np.float64)
-    infra_arr = np.array([infra.low, infra.central, infra.high], dtype=np.float64)
-    rec_share_arr = (
-        np.array([rec_share.low, rec_share.central, rec_share.high], dtype=np.float64) / 100.0
+    pue_vals = (pue_item.low, pue_item.central, pue_item.high)
+    elec_vals = (elec.low, elec.central, elec.high)
+    infra_vals = (infra.low, infra.central, infra.high)
+    rec_fracs = (rec_share.low / 100.0, rec_share.central / 100.0, rec_share.high / 100.0)
+
+    unit_losses = (
+        compute_unit_loss_per_mw_scalar(infra_vals[0], elec_vals[0], pue_vals[0], constants),
+        compute_unit_loss_per_mw_scalar(infra_vals[1], elec_vals[1], pue_vals[1], constants),
+        compute_unit_loss_per_mw_scalar(infra_vals[2], elec_vals[2], pue_vals[2], constants),
     )
 
-    unit_loss_arr = infra_arr + (
-        KW_PER_MW * HOURS_PER_YEAR * elec_arr * pue_arr * IDLE_POWER_RATIO
+    annual_loss = _ensure_monotonic_non_negative(
+        (
+            stranded_mw[0] * unit_losses[0],
+            stranded_mw[1] * unit_losses[1],
+            stranded_mw[2] * unit_losses[2],
+        )
     )
-    annual_loss = np.maximum(0.0, stranded_mw * unit_loss_arr)
-    annual_loss = np.maximum.accumulate(annual_loss)
 
-    recoverable = np.clip(annual_loss * rec_share_arr, 0.0, annual_loss)
-    recoverable = np.maximum.accumulate(recoverable)
+    recoverable = _ensure_monotonic_non_negative(
+        (
+            min(annual_loss[0], annual_loss[0] * rec_fracs[0]),
+            min(annual_loss[1], annual_loss[1] * rec_fracs[1]),
+            min(annual_loss[2], annual_loss[2] * rec_fracs[2]),
+        )
+    )
 
     # Payback period (months): ordered fastest (low) -> base (central) -> slowest (high).
-    # Since (stranded_mw * impl_cost) / (recoverable / 12) simplifies to
-    # (impl_cost * 12) / (unit_loss * rec_share) whenever stranded_mw > 0,
     # Pairing lowest implementation cost with highest recoverable yield/MW gives fastest payback,
     # and highest implementation cost with lowest recoverable yield/MW gives slowest payback.
-    if float(recoverable[2]) <= 0.0:
-        recovery_months = np.array([0.0, 0.0, 0.0], dtype=np.float64)
-    elif float(recoverable[1]) <= 0.0:
-        # Only high scenario has positive recoverable value
-        high_months = (
-            (float(stranded_mw[2]) * impl_cost.high) / (float(recoverable[2]) / MONTHS_PER_YEAR)
-        )
-        recovery_months = np.array([0.0, 0.0, max(0.0, high_months)], dtype=np.float64)
+    months_per_year = constants.months_per_year
+    if recoverable[2] <= 0.0:
+        recovery_months: ScenarioTriplet = (0.0, 0.0, 0.0)
+    elif recoverable[1] <= 0.0:
+        high_months = (stranded_mw[2] * impl_cost.high) / (recoverable[2] / months_per_year)
+        recovery_months = (0.0, 0.0, max(0.0, high_months))
     else:
-        yield_low = float(unit_loss_arr[0] * rec_share_arr[0])
-        yield_central = float(unit_loss_arr[1] * rec_share_arr[1])
-        yield_high = float(unit_loss_arr[2] * rec_share_arr[2])
+        yield_low = unit_losses[0] * rec_fracs[0]
+        yield_central = unit_losses[1] * rec_fracs[1]
+        yield_high = unit_losses[2] * rec_fracs[2]
 
-        fast_months = (impl_cost.low * MONTHS_PER_YEAR) / yield_high if yield_high > 0.0 else 0.0
+        fast_months = (impl_cost.low * months_per_year) / yield_high if yield_high > 0.0 else 0.0
         base_months = (
-            (impl_cost.central * MONTHS_PER_YEAR) / yield_central if yield_central > 0.0 else 0.0
+            (impl_cost.central * months_per_year) / yield_central if yield_central > 0.0 else 0.0
         )
         slow_months = (
-            (impl_cost.high * MONTHS_PER_YEAR) / yield_low if yield_low > 0.0 else base_months
+            (impl_cost.high * months_per_year) / yield_low if yield_low > 0.0 else base_months
         )
-        recovery_months = np.maximum(
-            0.0, np.array([fast_months, base_months, slow_months], dtype=np.float64)
-        )
-        recovery_months = np.maximum.accumulate(recovery_months)
+        recovery_months = _ensure_monotonic_non_negative((fast_months, base_months, slow_months))
 
     return FinancialScenarioResult(
         annual_financial_loss_usd=annual_loss,
@@ -136,37 +158,28 @@ def compute_financial_metrics(
 
 
 def format_range(
-    values: np.ndarray,
+    values: ScenarioTriplet,
     *,
     unit: str,
-    decimals: int,
+    decimals: int = 2,
     max_bound: float | None = None,
-    upper_per_scenario: np.ndarray | None = None,
+    upper_per_scenario: ScenarioTriplet | None = None,
 ) -> RangeValue:
-    """Round a 3-element [low, central, high] array while strictly preserving all invariants."""
-    arr = np.asarray(values, dtype=np.float64).copy()
-    arr = np.maximum(0.0, arr)
-
-    # Avoid coarse rounding pushing tiny positive numbers above max_bound
+    """Round a float64 (low, central, high) triplet into a final DTO preserving all invariants."""
     effective_decimals = decimals
     if max_bound is not None and 0.0 < max_bound < 10.0 ** (-(decimals - 1)):
         effective_decimals = max(decimals, 8)
 
-    rounded = np.round(arr, effective_decimals)
+    rounded = [round(max(0.0, float(v)), effective_decimals) for v in values]
 
     if max_bound is not None:
-        rounded = np.minimum(rounded, max_bound)
+        rounded = [min(v, max_bound) for v in rounded]
     if upper_per_scenario is not None:
-        rounded = np.minimum(rounded, upper_per_scenario)
+        rounded = [min(v, upper_per_scenario[idx]) for idx, v in enumerate(rounded)]
 
-    rounded = np.maximum(0.0, rounded)
-    low, central, high = float(rounded[0]), float(rounded[1]), float(rounded[2])
-
-    # Strictly preserve low <= central <= high
-    if central < low:
-        central = low
-    if high < central:
-        high = central
+    low = max(0.0, rounded[0])
+    central = max(low, rounded[1])
+    high = max(central, rounded[2])
 
     return RangeValue(low=low, central=central, high=high, unit=unit)
 
@@ -174,23 +187,20 @@ def format_range(
 def compute_kpis(
     *,
     inputs: EstimateInput,
-    stranded_mw_raw: np.ndarray,
-    stranded_mw_central_formatted: float,
-    annual_loss_raw: np.ndarray,
+    stranded_mw_raw: ScenarioTriplet,
+    annual_loss_raw: ScenarioTriplet,
     dataset: BenchmarkDataset,
 ) -> EstimateKPIs:
-    """Compute the three mandatory executive KPIs."""
+    """Compute the three mandatory executive KPIs from raw float64 arrays."""
     _, util_item = dataset.get_cooling_assumptions(inputs.cooling_type)
 
-    usd_per_mw = np.array(
-        [
-            float(annual_loss_raw[i] / stranded_mw_raw[i]) if stranded_mw_raw[i] > 0.0 else 0.0
-            for i in range(3)
-        ],
-        dtype=np.float64,
+    usd_per_mw = _ensure_monotonic_non_negative(
+        (
+            annual_loss_raw[0] / stranded_mw_raw[0] if stranded_mw_raw[0] > 0.0 else 0.0,
+            annual_loss_raw[1] / stranded_mw_raw[1] if stranded_mw_raw[1] > 0.0 else 0.0,
+            annual_loss_raw[2] / stranded_mw_raw[2] if stranded_mw_raw[2] > 0.0 else 0.0,
+        )
     )
-    usd_per_mw = np.maximum.accumulate(np.maximum(0.0, usd_per_mw))
-
     usd_per_mw_range = format_range(usd_per_mw, unit="USD/MW-year", decimals=2)
 
     utilization_kpi = UtilizationBenchmarkKPI(
@@ -200,9 +210,11 @@ def compute_kpis(
         unit="%",
     )
 
-    effective_central = max(0.0, inputs.facility_mw - stranded_mw_central_formatted)
-    if inputs.facility_mw >= 0.01:
-        effective_central = min(inputs.facility_mw, round(effective_central, 4))
+    effective_central_raw = max(0.0, inputs.facility_mw - stranded_mw_raw[1])
+    if inputs.facility_mw >= 0.1:
+        effective_central = min(inputs.facility_mw, round(effective_central_raw, 2))
+    else:
+        effective_central = min(inputs.facility_mw, round(effective_central_raw, 8))
 
     effective_kpi = EffectiveCapacityKPI(
         paid_mw=inputs.facility_mw,

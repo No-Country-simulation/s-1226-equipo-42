@@ -1,12 +1,18 @@
-"""Edge case tests: 0% & 100% utilization, extreme MW bounds, warnings, and cooling types."""
+"""Layer 2: Edge cases, cooling traceability, warnings, and invalid boundary rejection."""
 
 from __future__ import annotations
 
-import pytest
+import math
 
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from backend.api.main import create_app
 from backend.core.engine import run_full_estimate
+from backend.core.finance import compute_annual_loss_scalar, compute_financial_metrics
 from backend.core.loader import JsonBenchmarkLoader, default_benchmarks_path
-from backend.core.schemas import CoolingType, EstimateInput
+from backend.core.schemas import CoolingType, EstimateInput, RangeValue
 
 DATASET = JsonBenchmarkLoader(default_benchmarks_path()).load()
 
@@ -59,18 +65,39 @@ def test_zero_utilization_is_bounded_and_positive(cooling_type: CoolingType) -> 
     assert out.estimated_recovery_time_months.low > 0.0
 
 
+def test_near_full_utilization_99_99_pct_clamps_strictly_to_unused() -> None:
+    res = run_full_estimate(
+        EstimateInput(facility_mw=50.0, current_utilization_pct=99.99, cooling_type="air-cooled"),
+        DATASET,
+    )
+    assert res.outputs.stranded_capacity_pct.high <= 0.01 + 1e-9
+    assert res.outputs.stranded_capacity_mw.high <= 0.01
+    assert res.kpis.effective_vs_paid_capacity_mw.effective_central_mw <= 50.0
+
+
+def test_utilization_above_benchmark_95_pct_air_cooled() -> None:
+    res = run_full_estimate(
+        EstimateInput(facility_mw=50.0, current_utilization_pct=95.0, cooling_type="air-cooled"),
+        DATASET,
+    )
+    # Unused capacity is 5%, so stranded_capacity_pct cannot exceed 5%
+    assert res.outputs.stranded_capacity_pct.high <= 5.0
+    assert res.outputs.stranded_capacity_mw.high <= 2.5
+    assert res.kpis.utilization_vs_benchmark_pct.gap_pct == 17.0
+
+
 def test_out_of_reference_mw_triggers_non_blocking_warnings() -> None:
     low_mw = run_full_estimate(
-        EstimateInput(facility_mw=0.2, current_utilization_pct=50.0, cooling_type="air-cooled"),
+        EstimateInput(facility_mw=0.01, current_utilization_pct=50.0, cooling_type="air-cooled"),
         DATASET,
     )
     assert len(low_mw.warnings) == 1
     assert "below" in low_mw.warnings[0].lower()
-    assert low_mw.outputs.stranded_capacity_mw.high <= 0.2
+    assert 0.0 <= low_mw.outputs.stranded_capacity_mw.high <= 0.01
 
     high_mw = run_full_estimate(
         EstimateInput(
-            facility_mw=750.0,
+            facility_mw=1000.0,
             current_utilization_pct=50.0,
             cooling_type="liquid-cooled",
         ),
@@ -78,13 +105,32 @@ def test_out_of_reference_mw_triggers_non_blocking_warnings() -> None:
     )
     assert len(high_mw.warnings) == 1
     assert "exceeds" in high_mw.warnings[0].lower()
-    assert high_mw.outputs.stranded_capacity_mw.high <= 750.0
+    assert high_mw.outputs.stranded_capacity_mw.high <= 1000.0
 
     normal_mw = run_full_estimate(
         EstimateInput(facility_mw=20.0, current_utilization_pct=55.0, cooling_type="hybrid"),
         DATASET,
     )
     assert normal_mw.warnings == []
+
+
+@pytest.mark.parametrize(
+    ("cooling_type", "expected_ids"),
+    [
+        ("air-cooled", ["ASM-001", "ASM-004", "ASM-007", "ASM-008", "ASM-009", "ASM-010"]),
+        ("liquid-cooled", ["ASM-002", "ASM-005", "ASM-007", "ASM-008", "ASM-009", "ASM-010"]),
+        ("hybrid", ["ASM-003", "ASM-006", "ASM-007", "ASM-008", "ASM-009", "ASM-010"]),
+    ],
+)
+def test_assumptions_used_filters_strictly_by_cooling_type(
+    cooling_type: CoolingType,
+    expected_ids: list[str],
+) -> None:
+    res = run_full_estimate(
+        EstimateInput(facility_mw=20.0, current_utilization_pct=55.0, cooling_type=cooling_type),
+        DATASET,
+    )
+    assert res.assumptions_used == expected_ids
 
 
 def test_cooling_types_reflect_distinct_benchmarks() -> None:
@@ -106,11 +152,55 @@ def test_cooling_types_reflect_distinct_benchmarks() -> None:
     assert air_unit > liquid_unit
 
 
-def test_high_utilization_near_ceiling_clamps_to_unused_capacity() -> None:
-    res = run_full_estimate(
-        EstimateInput(facility_mw=50.0, current_utilization_pct=98.0, cooling_type="air-cooled"),
-        DATASET,
-    )
-    # Unused capacity is 2%, so stranded_capacity_pct cannot exceed 2%
-    assert res.outputs.stranded_capacity_pct.high <= 2.0
-    assert res.outputs.stranded_capacity_mw.high <= 1.0
+def test_finance_high_only_recoverable_branch_and_zero_scalar() -> None:
+    assert compute_annual_loss_scalar(0.0, 1_000_000.0, 0.08, 1.5) == 0.0
+    fin = compute_financial_metrics((0.0, 0.0, 2.0), "air-cooled", DATASET)
+    assert fin.estimated_recovery_time_months[0] == 0.0
+    assert fin.estimated_recovery_time_months[1] == 0.0
+    assert fin.estimated_recovery_time_months[2] > 0.0
+
+
+def test_range_value_rejects_inverted_bounds() -> None:
+    with pytest.raises(ValidationError):
+        RangeValue(low=10.0, central=5.0, high=20.0, unit="%")
+
+
+@pytest.mark.parametrize(
+    ("mw", "util"),
+    [
+        (0.0, 50.0),
+        (-1.0, 50.0),
+        (20.0, -0.1),
+        (20.0, 100.1),
+        (math.nan, 50.0),
+        (math.inf, 50.0),
+        (20.0, math.nan),
+        (20.0, math.inf),
+    ],
+)
+def test_schema_rejects_invalid_and_non_finite_inputs(mw: float, util: float) -> None:
+    with pytest.raises(ValidationError):
+        EstimateInput(facility_mw=mw, current_utilization_pct=util, cooling_type="air-cooled")
+
+
+@pytest.mark.parametrize(
+    "raw_json",
+    [
+        '{"facility_mw": 0, "current_utilization_pct": 50, "cooling_type": "air-cooled"}',
+        '{"facility_mw": -5, "current_utilization_pct": 50, "cooling_type": "air-cooled"}',
+        '{"facility_mw": 20, "current_utilization_pct": -1, "cooling_type": "air-cooled"}',
+        '{"facility_mw": 20, "current_utilization_pct": 101, "cooling_type": "air-cooled"}',
+        '{"facility_mw": NaN, "current_utilization_pct": 50, "cooling_type": "air-cooled"}',
+        '{"facility_mw": Infinity, "current_utilization_pct": 50, "cooling_type": "air-cooled"}',
+    ],
+)
+def test_api_rejects_boundary_and_nan_inf_with_422(raw_json: str) -> None:
+    app = create_app(rate_limit_enabled=False)
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/v1/estimate",
+            content=raw_json,
+            headers={"Content-Type": "application/json"},
+        )
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "VALIDATION_ERROR"

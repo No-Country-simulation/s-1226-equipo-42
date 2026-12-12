@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
+from backend.core.constants import DEFAULT_ENGINE_CONSTANTS, EngineConstants
 from backend.core.finance import compute_annual_loss_scalar
 from backend.core.schemas import BenchmarkDataset, EstimateInput, SensitivityItem
-
-# Local import helper constant (matches engine.py without circular import)
-_IDEAL_PUE = 1.0
-_THERMAL_OVERHEAD_FACTOR = 10.0
 
 
 def _eval_annual_loss(
@@ -18,11 +15,12 @@ def _eval_annual_loss(
     pue: float,
     electricity_cost_kwh: float,
     annual_infra_cost_per_mw: float,
+    constants: EngineConstants = DEFAULT_ENGINE_CONSTANTS,
 ) -> float:
-    """Evaluate single-point annual financial loss (USD/year) for OAT perturbation."""
+    """Evaluate single-point annual financial loss (USD/year) in float64 for OAT perturbation."""
     max_unused_pct = max(0.0, 100.0 - current_utilization_pct)
     util_gap = max(0.0, utilization_benchmark_pct - current_utilization_pct)
-    thermal_overhead = max(0.0, pue - _IDEAL_PUE) * _THERMAL_OVERHEAD_FACTOR
+    thermal_overhead = max(0.0, pue - constants.ideal_pue) * constants.thermal_penalty_factor
     stranded_pct = min(max(util_gap + thermal_overhead, 0.0), max_unused_pct)
     stranded_mw = min(max(facility_mw * (stranded_pct / 100.0), 0.0), facility_mw)
     return compute_annual_loss_scalar(
@@ -30,26 +28,27 @@ def _eval_annual_loss(
         annual_infra_cost_per_mw=annual_infra_cost_per_mw,
         electricity_cost_kwh=electricity_cost_kwh,
         pue=pue,
+        constants=constants,
     )
 
 
 def compute_oat_sensitivity(
     inputs: EstimateInput,
     dataset: BenchmarkDataset,
+    constants: EngineConstants = DEFAULT_ENGINE_CONSTANTS,
 ) -> list[SensitivityItem]:
-    """Run One-at-a-Time (OAT) sensitivity analysis around central benchmark assumptions.
+    """Run One-at-a-Time (OAT) sensitivity analysis on annual_financial_loss_usd.
 
-    Holds all parameters at their `central` values and varies each key driver independently
-    between its `low` and `high` benchmark bounds, measuring the absolute swing
-    (`impact_usd_delta`) on `annual_financial_loss_usd`.
+    Varies exclusively the 4 active drivers that affect gross annual financial loss
+    (`utilization_benchmark_*`, `annual_infra_cost_per_mw`, `electricity_cost_kwh`, `pue_*`),
+    excluding `recoverable_share_pct` (ASM-009) which governs recoverable value rather than
+    gross loss (eliminating the zero-impact ghost bar #5).
 
-    Returns items sorted descending by `impact_usd_delta` (tie-broken deterministically
-    by variable name) with rank = 1, 2, ...
+    Returns items sorted strictly descending by `impact_usd_delta` with rank = 1..4.
     """
     pue_item, util_item = dataset.get_cooling_assumptions(inputs.cooling_type)
     elec_item = dataset.get_by_variable("electricity_cost_kwh")
     infra_item = dataset.get_by_variable("annual_infra_cost_per_mw")
-    rec_item = dataset.get_by_variable("recoverable_share_pct")
 
     base_kwargs = {
         "facility_mw": inputs.facility_mw,
@@ -58,17 +57,18 @@ def compute_oat_sensitivity(
         "pue": pue_item.central,
         "electricity_cost_kwh": elec_item.central,
         "annual_infra_cost_per_mw": infra_item.central,
+        "constants": constants,
     }
     central_output = _eval_annual_loss(**base_kwargs)
 
-    specs = [
+    specs = (
         (
-            elec_item,
-            "Tarifa Eléctrica Industrial",
-            "electricity_cost_kwh",
+            util_item,
+            f"Benchmark de Utilización ({inputs.cooling_type})",
+            "utilization_benchmark_pct",
             (
-                "Variar el costo de la electricidad (USD/kWh) modifica directamente "
-                "el gasto energético desperdiciado por la potencia ociosa."
+                "Modificar la utilización objetivo alcanzable altera directamente "
+                "la brecha de capacidad varada estimada."
             ),
         ),
         (
@@ -81,6 +81,15 @@ def compute_oat_sensitivity(
             ),
         ),
         (
+            elec_item,
+            "Tarifa Eléctrica Industrial",
+            "electricity_cost_kwh",
+            (
+                "Variar el costo de la electricidad (USD/kWh) modifica directamente "
+                "el gasto energético desperdiciado por la potencia ociosa."
+            ),
+        ),
+        (
             pue_item,
             f"Eficiencia Térmica PUE ({inputs.cooling_type})",
             "pue",
@@ -89,39 +98,17 @@ def compute_oat_sensitivity(
                 "como el consumo eléctrico asociado."
             ),
         ),
-        (
-            util_item,
-            f"Benchmark de Utilización ({inputs.cooling_type})",
-            "utilization_benchmark_pct",
-            (
-                "Modificar la utilización objetivo alcanzable altera directamente "
-                "la brecha de capacidad varada estimada."
-            ),
-        ),
-        (
-            rec_item,
-            "Fracción Recuperable",
-            None,
-            (
-                "Afecta el valor anualmente recuperable (recoverable_value_usd) "
-                "y el tiempo de repago, sin alterar la pérdida bruta anual."
-            ),
-        ),
-    ]
+    )
 
     raw_results: list[dict[str, object]] = []
     for item, label, param_key, explanation in specs:
-        if param_key is None:
-            low_out = central_output
-            high_out = central_output
-        else:
-            low_kwargs = dict(base_kwargs)
-            low_kwargs[param_key] = item.low
-            low_out = _eval_annual_loss(**low_kwargs)
+        low_kwargs = dict(base_kwargs)
+        low_kwargs[param_key] = item.low
+        low_out = _eval_annual_loss(**low_kwargs)
 
-            high_kwargs = dict(base_kwargs)
-            high_kwargs[param_key] = item.high
-            high_out = _eval_annual_loss(**high_kwargs)
+        high_kwargs = dict(base_kwargs)
+        high_kwargs[param_key] = item.high
+        high_out = _eval_annual_loss(**high_kwargs)
 
         delta = abs(high_out - low_out)
         raw_results.append(
