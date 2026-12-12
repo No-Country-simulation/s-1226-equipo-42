@@ -1,0 +1,514 @@
+{
+  "metadata": {
+    "version": "0.1.1-prototype",
+    "created": "2026-12-11",
+    "status": "PROTOTIPO: valores candidatos. Ninguno fue verificado todavía contra el PDF original de su fuente (ver campo 'verified').",
+    "base_currency": "USD",
+    "reference_year": 2025,
+    "region": "North America / United States (supuesto S-01)",
+    "lookup_rule": "El motor busca cada valor por (variable, cooling_type). cooling_type = null significa que el valor no depende del tipo de refrigeración.",
+    "cooling_types": [
+      "air-cooled",
+      "liquid-cooled",
+      "hybrid"
+    ],
+    "decisions": [
+      {
+        "id": "DEC-01",
+        "date": "2026-12-11",
+        "text": "La capacidad vacía (fragmentación + reserva sin uso) se valúa a precio de alquiler de mercado. La capacidad improductiva (servidores comatosos) se valúa a costo de energía (consumo x horas x precio x PUE)."
+      },
+      {
+        "id": "DEC-02",
+        "date": "2026-12-11",
+        "text": "Utilización = consumo promedio de los equipos de TI / capacidad de TI del facility (en potencia). Los MW del input son capacidad de TI, sin refrigeración."
+      },
+      {
+        "id": "DEC-03",
+        "date": "2026-12-11",
+        "text": "Cadena de cálculo de 5 pasos con 9 variables: utilización de referencia, fragmentación, servidores comatosos, relación reposo/máximo, costo de capacidad, precio de la electricidad, PUE, fracción recuperable y tiempo de recuperación."
+      },
+      {
+        "id": "DEC-04",
+        "date": "2026-12-12",
+        "text": "Misma utilizacion de referencia (65 / 72,5 / 80 %) para los tres tipos de cooling; el efecto del cooling queda en el PUE."
+      },
+      {
+        "id": "DEC-05",
+        "date": "2026-12-12",
+        "text": "Costo de implementacion de la recuperacion = costo instalado de medidas reales (DOE/LBNL) / carga de TI del data center evaluado. El tiempo de recuperacion se calcula (costo / valor recuperable anual) en vez de ser un supuesto."
+      },
+      {
+        "id": "DEC-06",
+        "date": "2026-12-12",
+        "text": "El rango amplio de la perdida no se corrige achicando datos: se explica en ASSUMPTIONS.md y se propone Monte Carlo al motor."
+      }
+    ],
+    "constants": {
+      "hours_per_year": 8760,
+      "kw_per_mw": 1000,
+      "months_per_year": 12
+    },
+    "updated": "2026-12-12",
+    "note": "Archivo de trabajo con la cadena DEC-03 (no es el que lee el motor). El que lee el motor es data/benchmarks.json, con el esquema de 10 variables del equipo."
+  },
+  "sources": [
+    {
+      "id": "SRC-01",
+      "title": "Uptime Institute - Global Data Center Survey 2025",
+      "publisher": "Uptime Institute",
+      "year": 2025,
+      "type": "industry_survey",
+      "url": "https://datacenter.uptimeinstitute.com/rs/711-RIA-145/images/2025.Annual.Survey.Report.pdf?version=0"
+    },
+    {
+      "id": "SRC-02",
+      "title": "Quantifying data center PUE when introducing liquid cooling (NVIDIA / Vertiv, paper ASME)",
+      "publisher": "Vertiv",
+      "year": 2023,
+      "type": "vendor_study",
+      "url": "https://www.vertiv.com/en-us/about/news-and-events/articles/blog-posts/quantifying-data-center-pue-when-introducing-liquid-cooling/"
+    },
+    {
+      "id": "SRC-03",
+      "title": "United States Data Center Energy Usage Report (LBNL-1005775)",
+      "publisher": "Lawrence Berkeley National Laboratory",
+      "year": 2016,
+      "type": "government_report",
+      "url": "https://escholarship.org/content/qt84p772fc/qt84p772fc.pdf",
+      "note": "El rango 1,6-2,35 de PUE se tomó de un capítulo de Springer que cita este informe. Verificar en el original."
+    },
+    {
+      "id": "SRC-04",
+      "title": "Google - Data center efficiency (PUE)",
+      "publisher": "Google",
+      "year": 2025,
+      "type": "company_report",
+      "url": "https://www.datacenters.google/efficiency"
+    },
+    {
+      "id": "SRC-05",
+      "title": "Flex: High-Availability Datacenters With Zero Reserved Power (ISCA 2021)",
+      "publisher": "Microsoft Research",
+      "year": 2021,
+      "type": "peer_reviewed_paper",
+      "url": "https://www.microsoft.com/en-us/research/wp-content/uploads/2021/04/FlexMA-DCs-ISCA21.pdf"
+    },
+    {
+      "id": "SRC-06",
+      "title": "30% of Servers are Sitting Comatose (Koomey y Taylor)",
+      "publisher": "Anthesis Group / Stanford",
+      "year": 2015,
+      "type": "research_report",
+      "url": "https://info.anthesisgroup.com/30-of-servers-are-sitting-comatose"
+    },
+    {
+      "id": "SRC-07",
+      "title": "Fully 30% of physical servers are using energy while doing nothing (cita a Uptime Institute: 20-30%)",
+      "publisher": "Computerworld",
+      "year": 2015,
+      "type": "press_secondary",
+      "url": "https://www.computerworld.com/article/2937408/1-in-3-data-center-servers-is-a-zombie.html"
+    },
+    {
+      "id": "SRC-08",
+      "title": "PowerNap: Eliminating Server Idle Power (ASPLOS 2009)",
+      "publisher": "ACM",
+      "year": 2009,
+      "type": "peer_reviewed_paper",
+      "url": "https://dx.doi.org/10.1145/1508284.1508269"
+    },
+    {
+      "id": "SRC-09",
+      "title": "The Case for Energy-Proportional Computing (Barroso y Hölzle)",
+      "publisher": "IEEE Computer",
+      "year": 2007,
+      "type": "peer_reviewed_paper",
+      "url": "https://www.cs.princeton.edu/courses/archive/spring13/cos598C/Barroso07_EnergyProp-clean.pdf"
+    },
+    {
+      "id": "SRC-10",
+      "title": "CBRE - North America Data Center Trends H2 2025",
+      "publisher": "CBRE",
+      "year": 2025,
+      "type": "industry_market_report",
+      "url": "https://www.cbre.co.uk/insights/books/north-america-data-center-trends-h2-2025"
+    },
+    {
+      "id": "SRC-11",
+      "title": "CBRE - North America Data Center Trends H1 2026 (Northern Virginia)",
+      "publisher": "CBRE",
+      "year": 2026,
+      "type": "industry_market_report",
+      "url": "https://www.cbre.com/insights/books/north-america-data-center-trends-h1-2026/northern-virginia-data-center-market"
+    },
+    {
+      "id": "SRC-12",
+      "title": "CBRE - Silicon Valley Data Center Demand (H1 2026)",
+      "publisher": "CBRE",
+      "year": 2026,
+      "type": "industry_market_report",
+      "url": "https://www.cbre.com/press-releases/silicon-valley-data-center-demand-continues-outpace-supply-causing-vacancy-fall-further-rents-rise"
+    },
+    {
+      "id": "SRC-13",
+      "title": "EIA - Electric Power Monthly, Table 5.3 (Average Price of Electricity to Ultimate Customers)",
+      "publisher": "U.S. Energy Information Administration",
+      "year": 2026,
+      "type": "government_statistics",
+      "url": "https://www.eia.gov/electricity/monthly/epm_table_grapher.php?6=0&t=epmt_5_03"
+    },
+    {
+      "id": "SRC-14",
+      "title": "Uptime Institute Intelligence - IT power utilization",
+      "publisher": "Uptime Institute",
+      "year": 2026,
+      "type": "industry_research_note",
+      "url": "https://intelligence.uptimeinstitute.com/pdf-download/node/154771"
+    },
+    {
+      "id": "SRC-15",
+      "title": "Data Center Energy Efficiency Assessment - Agency X",
+      "publisher": "Lawrence Berkeley National Laboratory / DOE FEMP",
+      "year": 2015,
+      "type": "government_report",
+      "url": "https://datacenters.lbl.gov/sites/default/files/Example_DC_EE_Assessment.pdf"
+    },
+    {
+      "id": "SRC-16",
+      "title": "Wireless Sensor Network and Control for Datacenter Cooling Best Practices (OSTI 982930)",
+      "publisher": "Lawrence Berkeley National Laboratory / DOE",
+      "year": 2009,
+      "type": "government_report",
+      "url": "https://www.osti.gov/servlets/purl/982930"
+    },
+    {
+      "id": "SRC-17",
+      "title": "Energy Efficiency Opportunities in Federal High Performance Computing Data Centers",
+      "publisher": "DOE FEMP / LBNL",
+      "year": 2013,
+      "type": "government_report",
+      "url": "https://www.energy.gov/femp/articles/energy-efficiency-opportunities-federal-high-performance-computing-data-centers"
+    },
+    {
+      "id": "SRC-18",
+      "title": "Air flow retrofit case study bulletin",
+      "publisher": "DOE FEMP",
+      "year": 2010,
+      "type": "government_report",
+      "url": "https://www1.eere.energy.gov/femp/pdfs/air_flow.pdf"
+    },
+    {
+      "id": "SRC-19",
+      "title": "Server Room Airflow Management Case Study",
+      "publisher": "Bonneville Power Administration",
+      "year": 2015,
+      "type": "utility_case_study",
+      "url": "https://www.bpa.gov/-/media/Aep/energy-efficiency/emerging-technologies/ET-Documents/Server-Room-CaseStudy-v3.pdf"
+    }
+  ],
+  "assumptions": [
+    {
+      "id": "ASM-001",
+      "variable": "pue",
+      "cooling_type": "air-cooled",
+      "description": "Power Usage Effectiveness: energía total del facility / energía de TI. Se usa para sumar la refrigeración al costo de energía.",
+      "low": 1.38,
+      "central": 1.54,
+      "high": 2.0,
+      "unit": "ratio",
+      "kind": "source",
+      "source_ids": [
+        "SRC-02",
+        "SRC-01",
+        "SRC-03"
+      ],
+      "year": 2025,
+      "geography": "Global",
+      "confidence": "medium",
+      "justification": "Central: promedio global de la encuesta Uptime 2025. Bajo: instalación modelada 100 % aire en el estudio NVIDIA/Vertiv. Alto: data centers tradicionales en LBNL 2016 (1,6-2,35), acotado a 2,0.",
+      "limitations": "Encuesta global (no solo EE. UU.). Varía con el clima y la antigüedad del facility.",
+      "verified": false,
+      "page": null
+    },
+    {
+      "id": "ASM-002",
+      "variable": "pue",
+      "cooling_type": "liquid-cooled",
+      "description": "PUE de facilities con refrigeración líquida.",
+      "low": 1.1,
+      "central": 1.25,
+      "high": 1.4,
+      "unit": "ratio",
+      "kind": "team_assumption",
+      "source_ids": [
+        "SRC-04",
+        "SRC-02"
+      ],
+      "year": 2025,
+      "geography": "Global",
+      "confidence": "low",
+      "justification": "Supuesto del equipo (S-xx). Bajo cercano al piso de los hiperescaladores (Google 1,09). Alto cercano al 1,34 del estudio NVIDIA/Vertiv con 75 % de la carga en líquido.",
+      "limitations": "No hay una fuente pública sólida de PUE por tipo de cooling. Según NVIDIA/Vertiv, el PUE no es una buena métrica para comparar líquido y aire.",
+      "verified": false,
+      "page": null
+    },
+    {
+      "id": "ASM-003",
+      "variable": "pue",
+      "cooling_type": "hybrid",
+      "description": "PUE de facilities con refrigeración híbrida (aire + líquido).",
+      "low": 1.2,
+      "central": 1.4,
+      "high": 1.6,
+      "unit": "ratio",
+      "kind": "team_assumption",
+      "source_ids": [
+        "SRC-02",
+        "SRC-01"
+      ],
+      "year": 2025,
+      "geography": "Global",
+      "confidence": "low",
+      "justification": "Supuesto del equipo (S-xx): valores intermedios entre ASM-001 y ASM-002.",
+      "limitations": "Sin fuente directa.",
+      "verified": false,
+      "page": null
+    },
+    {
+      "id": "ASM-004",
+      "variable": "fragmentation_pct",
+      "cooling_type": "air-cooled",
+      "description": "Porcentaje de la capacidad de TI varada por fragmentación (desbalance entre energía, refrigeración y espacio).",
+      "low": 5.0,
+      "central": 10.0,
+      "high": 15.0,
+      "unit": "%",
+      "kind": "team_assumption",
+      "source_ids": [
+        "SRC-05"
+      ],
+      "year": 2021,
+      "geography": "Hyperscale (Microsoft)",
+      "confidence": "low",
+      "justification": "Microsoft Flex: todas las políticas evaluadas dejan menos de 10 % de potencia varada; Flex, menos de 5 %. Para aire se sube el alto a 15 % porque la refrigeración por aire limita más la densidad.",
+      "limitations": "La fuente es hiperescala muy optimizada; en enterprise y colocation probablemente sea mayor.",
+      "verified": false,
+      "page": null
+    },
+    {
+      "id": "ASM-005",
+      "variable": "fragmentation_pct",
+      "cooling_type": "liquid-cooled",
+      "description": "Porcentaje de capacidad varada por fragmentación con refrigeración líquida.",
+      "low": 3.0,
+      "central": 6.0,
+      "high": 10.0,
+      "unit": "%",
+      "kind": "team_assumption",
+      "source_ids": [
+        "SRC-05"
+      ],
+      "year": 2021,
+      "geography": "Hyperscale (Microsoft)",
+      "confidence": "low",
+      "justification": "Supuesto del equipo (S-xx): menor que aire porque la refrigeración líquida soporta más densidad y reduce el límite térmico.",
+      "limitations": "Sin fuente directa para el efecto del tipo de cooling.",
+      "verified": false,
+      "page": null
+    },
+    {
+      "id": "ASM-006",
+      "variable": "fragmentation_pct",
+      "cooling_type": "hybrid",
+      "description": "Porcentaje de capacidad varada por fragmentación con refrigeración híbrida.",
+      "low": 4.0,
+      "central": 8.0,
+      "high": 12.0,
+      "unit": "%",
+      "kind": "team_assumption",
+      "source_ids": [
+        "SRC-05"
+      ],
+      "year": 2021,
+      "geography": "Hyperscale (Microsoft)",
+      "confidence": "low",
+      "justification": "Supuesto del equipo (S-xx): valores intermedios entre ASM-004 y ASM-005.",
+      "limitations": "Sin fuente directa.",
+      "verified": false,
+      "page": null
+    },
+    {
+      "id": "ASM-007",
+      "variable": "benchmark_utilization_pct",
+      "cooling_type": null,
+      "description": "Utilización de referencia de un data center bien gestionado (consumo de TI / capacidad de TI). Se usa para calcular la parte operativa y el KPI 'tu utilización vs. benchmark'.",
+      "low": 65.0,
+      "central": 72.5,
+      "high": 80.0,
+      "unit": "%",
+      "kind": "source",
+      "source_ids": [
+        "SRC-05",
+        "SRC-14"
+      ],
+      "year": 2021,
+      "geography": "Hyperscale (Microsoft)",
+      "confidence": "medium",
+      "justification": "Microsoft Flex: picos de utilización de 65-80 % de la potencia provisionada sin reserva. Central = punto medio. Definición de utilización alineada con Uptime Institute (DEC-02).",
+      "limitations": "Son picos, no promedios, y de hiperescala. En el cálculo, 'bajo' representa la referencia menos exigente.",
+      "verified": false,
+      "page": null
+    },
+    {
+      "id": "ASM-008",
+      "variable": "comatose_server_pct",
+      "cooling_type": null,
+      "description": "Porcentaje de servidores encendidos que no prestan ningún servicio (comatosos).",
+      "low": 20.0,
+      "central": 25.0,
+      "high": 30.0,
+      "unit": "%",
+      "kind": "source",
+      "source_ids": [
+        "SRC-06",
+        "SRC-07"
+      ],
+      "year": 2015,
+      "geography": "Global (muestra de ~4.000 servidores)",
+      "confidence": "medium",
+      "justification": "Koomey y Taylor: 30 % de servidores comatosos (sin actividad en 6 meses o más). Uptime Institute: 20-30 %.",
+      "limitations": "Datos de 2015-2017. Afecta sobre todo a data centers chicos y empresariales; en hiperescala probablemente sea menor.",
+      "verified": false,
+      "page": null
+    },
+    {
+      "id": "ASM-009",
+      "variable": "idle_to_peak_power_ratio",
+      "cooling_type": null,
+      "description": "Consumo de un servidor inactivo como fracción de su consumo máximo. Convierte % de servidores comatosos en % de consumo improductivo.",
+      "low": 0.5,
+      "central": 0.55,
+      "high": 0.6,
+      "unit": "ratio",
+      "kind": "source",
+      "source_ids": [
+        "SRC-08",
+        "SRC-09"
+      ],
+      "year": 2009,
+      "geography": "Global",
+      "confidence": "medium",
+      "justification": "PowerNap: un servidor inactivo consume cerca del 60 % de su potencia máxima. Barroso y Hölzle: un servidor eficiente consume alrededor de la mitad de su potencia sin trabajo.",
+      "limitations": "Papers de 2007-2009; los servidores modernos pueden tener una relación menor. Buscar un dato más reciente.",
+      "verified": false,
+      "page": null
+    },
+    {
+      "id": "ASM-010",
+      "variable": "capacity_cost_usd_per_mw_year",
+      "cooling_type": null,
+      "description": "Costo de un MW de capacidad de TI por año, valuado a precio de alquiler de mercado (DEC-01). Se aplica a la capacidad vacía.",
+      "low": 1920000,
+      "central": 2355000,
+      "high": 3300000,
+      "unit": "USD/MW-year",
+      "kind": "source",
+      "source_ids": [
+        "SRC-11",
+        "SRC-10",
+        "SRC-12"
+      ],
+      "year": 2025,
+      "geography": "North America (mercados primarios)",
+      "confidence": "medium",
+      "justification": "Precio en $/kW por mes x 1.000 kW x 12 meses. Bajo: Northern Virginia, más de 10 MW ($160). Central: promedio récord 250-500 kW ($196,25). Alto: Silicon Valley, límite superior ($275).",
+      "limitations": "Son precios publicados (asking rates), no precios cerrados, para 250 kW o más con N+1 / Tier III. Incluyen margen del operador, así que pueden sobrestimar el costo para un dueño.",
+      "verified": false,
+      "page": null
+    },
+    {
+      "id": "ASM-011",
+      "variable": "electricity_price_usd_per_kwh",
+      "cooling_type": null,
+      "description": "Precio de la electricidad. Se aplica a la capacidad improductiva (DEC-01).",
+      "low": 0.0837,
+      "central": 0.11,
+      "high": 0.1387,
+      "unit": "USD/kWh",
+      "kind": "source",
+      "source_ids": [
+        "SRC-13"
+      ],
+      "year": 2025,
+      "geography": "United States (promedio nacional)",
+      "confidence": "high",
+      "justification": "Bajo: tarifa industrial 2025 (8,37 c/kWh). Alto: tarifa comercial 2026 (13,87 c/kWh). Central: supuesto del equipo intermedio entre tarifa comercial e industrial.",
+      "limitations": "Promedio nacional; varía mucho por estado. El valor central es supuesto.",
+      "verified": false,
+      "page": null
+    },
+    {
+      "id": "ASM-012",
+      "variable": "recoverable_fraction",
+      "cooling_type": null,
+      "description": "Fracción de la pérdida anual que el operador podría recuperar con mejoras de gestión.",
+      "low": 0.3,
+      "central": 0.5,
+      "high": 0.7,
+      "unit": "ratio",
+      "kind": "team_assumption",
+      "source_ids": [
+        "SRC-05"
+      ],
+      "year": 2021,
+      "geography": "Global",
+      "confidence": "low",
+      "justification": "Supuesto del equipo (S-xx). Evidencia indirecta: Microsoft Flex aumentó hasta un 33 % los servidores desplegados recuperando potencia varada.",
+      "limitations": "Sin fuente directa. Rango amplio a propósito.",
+      "verified": false,
+      "page": null
+    },
+    {
+      "id": "ASM-013",
+      "variable": "recovery_time_months",
+      "cooling_type": null,
+      "description": "Tiempo estimado para recuperar el valor recuperable.",
+      "low": 6,
+      "central": 12,
+      "high": 18,
+      "unit": "months",
+      "kind": "replaced",
+      "source_ids": [],
+      "year": 2026,
+      "geography": "Global",
+      "confidence": "low",
+      "justification": "Reemplazado por DEC-05: el tiempo de recuperacion ya no es un supuesto; se calcula como costo de implementacion (ASM-014) / valor recuperable anual. Validacion: con los valores actuales da ~4 / 10 / 30 meses; los casos DOE/LBNL muestran 1 a 3,3 anos de payback por ahorro de energia.",
+      "limitations": "Sin fuente. Alternativa futura: calcularlo como costo de remediación / valor recuperable anual.",
+      "verified": false,
+      "page": null
+    },
+    {
+      "id": "ASM-014",
+      "variable": "remediation_cost_usd_per_mw",
+      "cooling_type": null,
+      "description": "Costo de implementar medidas de recuperacion (telemetria/DCIM, gestion de aire, rebalanceo termico) por MW de TI. Equivale a recovery_implementation_cost_per_mw (ASM-010) en data/benchmarks.json.",
+      "low": 937000,
+      "central": 1235000,
+      "high": 1698000,
+      "unit": "USD/MW",
+      "kind": "source",
+      "source_ids": [
+        "SRC-16",
+        "SRC-15"
+      ],
+      "year": 2015,
+      "geography": "United States (data centers federales y de laboratorio, 143-616 kW de TI)",
+      "confidence": "low",
+      "justification": "Bajo: USD 134.057 / 0,143 MW (OSTI 982930, paquete completo de buenas practicas). Central: USD 761.000 / 0,616 MW (LBNL Agency X, gestion de aire + CRAH). Alto: USD 1.046.000 / 0,616 MW (LBNL Agency X, total de medidas).",
+      "limitations": "Data centers chicos: por economia de escala puede sobrestimar en facilities grandes. Dolares de 2009-2015 sin ajuste por inflacion. Instalaciones legacy de gobierno y laboratorio.",
+      "verified": false,
+      "page": "OSTI 982930: pp. 1, 5, 16; LBNL Agency X: Tabla 1 (p. 5) y Tabla 2 (p. 7) - segun lectura automatica, confirmar"
+    }
+  ]
+}
