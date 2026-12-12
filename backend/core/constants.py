@@ -29,8 +29,16 @@ THERMAL_PENALTY_FACTOR: float = 10.0
 REFERENCE_MIN_MW: float = 0.5
 REFERENCE_MAX_MW: float = 500.0
 
+# Safe numerical domain cap (1 TW = 2,000x reference ceiling) preventing float64 overflow
+# while keeping non-blocking scale warnings (> 500 MW) fully intact.
+MAX_SAFE_FACILITY_MW: float = 1_000_000.0
+
 # RNF4 spread-usefulness quality gate: high / low ratio ceiling for positive assumptions.
 MAX_RNF4_SPREAD_RATIO: float = 3.5
+
+
+class NumericOverflowError(ValueError):
+    """Raised when an internal numerical computation yields non-finite (inf/nan) output."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,7 +54,9 @@ class EngineConstants:
     thermal_penalty_factor: float = THERMAL_PENALTY_FACTOR
     reference_min_mw: float = REFERENCE_MIN_MW
     reference_max_mw: float = REFERENCE_MAX_MW
+    max_safe_facility_mw: float = MAX_SAFE_FACILITY_MW
     max_rnf4_spread_ratio: float = MAX_RNF4_SPREAD_RATIO
 
 
 DEFAULT_ENGINE_CONSTANTS: EngineConstants = EngineConstants()
+ENGINE_CONSTANTS: EngineConstants = DEFAULT_ENGINE_CONSTANTS

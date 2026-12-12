@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ipaddress
+import json
 from pathlib import Path
 from typing import Literal
 
@@ -11,6 +13,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from backend.core.loader import default_benchmarks_path
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 
 
 class ApiSettings(BaseSettings):
@@ -37,6 +40,21 @@ class ApiSettings(BaseSettings):
         default=True,
         description="Enable or disable SlowAPI rate limiting (false in isolated test runs).",
     )
+    rate_limit_storage_uri: str = Field(
+        default="memory://",
+        min_length=1,
+        description=(
+            "SlowAPI storage backend URI. Defaults to 'memory://' for single-worker OCI "
+            "deployment; configure e.g. 'redis://host:6379/0' when scaling to multi-worker."
+        ),
+    )
+    trusted_proxies: tuple[str, ...] | str = Field(
+        default=("127.0.0.1", "::1"),
+        description=(
+            "Trusted reverse-proxy IPs or CIDRs allowed to supply X-Forwarded-For "
+            "(comma-separated in TRUSTED_PROXIES env var)."
+        ),
+    )
     benchmarks_path: Path | None = Field(
         default=None,
         description="Optional override path to benchmarks.json.",
@@ -59,6 +77,39 @@ class ApiSettings(BaseSettings):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+    @field_validator("trusted_proxies", mode="before")
+    @classmethod
+    def parse_trusted_proxies(cls, value: object) -> tuple[str, ...]:
+        items: list[str]
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return ()
+            if stripped.startswith("["):
+                parsed = json.loads(stripped)
+                if not isinstance(parsed, list):
+                    raise ValueError(
+                        "TRUSTED_PROXIES JSON value must be a list of IP/CIDR strings."
+                    )
+                items = [str(entry).strip() for entry in parsed if str(entry).strip()]
+            else:
+                items = [part.strip() for part in stripped.split(",") if part.strip()]
+        elif isinstance(value, list | tuple | set):
+            items = [str(entry).strip() for entry in value if str(entry).strip()]
+        else:
+            raise ValueError("TRUSTED_PROXIES must be a comma-separated string or sequence.")
+
+        normalized: list[str] = []
+        for entry in items:
+            # Validate IP or CIDR early at startup (fail-fast)
+            ipaddress.ip_network(entry, strict=False)
+            normalized.append(entry)
+        return tuple(normalized)
+
+    def parsed_trusted_proxy_networks(self) -> tuple[IPNetwork, ...]:
+        """Return parsed ip_network objects for every configured trusted proxy."""
+        return tuple(ipaddress.ip_network(entry, strict=False) for entry in self.trusted_proxies)
 
     def parsed_cors_origins(self) -> list[str]:
         """Parse comma-separated CORS origins safely, rejecting malformed entries."""

@@ -5,7 +5,9 @@ from __future__ import annotations
 import math
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from backend.core.constants import ENGINE_CONSTANTS
 
 CoolingType = Literal["air-cooled", "liquid-cooled", "hybrid"]
 AssumptionCoolingType = Literal["air-cooled", "liquid-cooled", "hybrid", "all"]
@@ -148,8 +150,12 @@ class EstimateInput(BaseModel):
     facility_mw: float = Field(
         ...,
         gt=0.0,
+        le=ENGINE_CONSTANTS.max_safe_facility_mw,
         allow_inf_nan=False,
-        description="Facility contracted/nameplate electrical capacity in MW (> 0).",
+        description=(
+            "Facility contracted/nameplate electrical capacity in MW "
+            "(0 < facility_mw <= 1,000,000)."
+        ),
     )
     current_utilization_pct: float = Field(
         ...,
@@ -162,6 +168,13 @@ class EstimateInput(BaseModel):
         ...,
         description="Primary cooling architecture: air-cooled, liquid-cooled, or hybrid.",
     )
+
+    @field_validator("facility_mw", "current_utilization_pct")
+    @classmethod
+    def ensure_finite(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("Numeric input must be finite.")
+        return value
 
 
 class RangeValue(BaseModel):
