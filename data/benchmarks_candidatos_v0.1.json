@@ -1,6 +1,6 @@
 {
   "metadata": {
-    "version": "0.1.2-prototype",
+    "version": "0.1.3-prototype",
     "created": "2026-12-11",
     "status": "PROTOTIPO: valores candidatos. Ninguno fue verificado todavía contra el PDF original de su fuente (ver campo 'verified').",
     "base_currency": "USD",
@@ -47,6 +47,11 @@
         "id": "DEC-07",
         "date": "2026-12-12",
         "text": "PUE por tipo de cooling actualizado con LBNL 2024 (Figura 4.5, verificada en el PDF): aire 1,38/1,54/1,91; liquido 1,10/1,14/1,18; hibrido 1,18/1,34/1,54. Los datos de DeepSeek sin fuente verificable no se usaron."
+      },
+      {
+        "id": "DEC-08",
+        "date": "2026-12-12",
+        "text": "Costo de implementacion (ASM-014 / ASM-010) ajustado por inflacion a dolares de 2025 con el CPI-U de BLS: factor 1,50 para datos de 2009 y 1,36 para datos de 2015. Valores: 1.410.000 / 1.681.000 / 2.311.000 USD/MW."
       }
     ],
     "constants": {
@@ -219,6 +224,15 @@
       "type": "government_report",
       "url": "https://eta-publications.lbl.gov/sites/default/files/2024-12/us_data_center_energy_usage_report_lbnl-2001637.pdf",
       "note": "Figura 4.4 (p. 45) y Figura 4.5 (p. 46). Valores simulados, leidos de los graficos."
+    },
+    {
+      "id": "SRC-21",
+      "title": "Consumer Price Index for All Urban Consumers (CPI-U), U.S. city average, 1982-84=100",
+      "publisher": "U.S. Bureau of Labor Statistics",
+      "year": 2025,
+      "type": "government_statistics",
+      "url": "https://www.bls.gov/cpi/",
+      "note": "Promedios anuales: 2009 = 214,537 (FRED CUUS0000SA0, promedio de semestres); 2015 = 237,017; 2025 = 322,6 (tabla CPI-U de MIT con datos BLS)."
     }
   ],
   "assumptions": [
@@ -507,20 +521,21 @@
       "variable": "remediation_cost_usd_per_mw",
       "cooling_type": null,
       "description": "Costo de implementar medidas de recuperacion (telemetria/DCIM, gestion de aire, rebalanceo termico) por MW de TI. Equivale a recovery_implementation_cost_per_mw (ASM-010) en data/benchmarks.json.",
-      "low": 937000,
-      "central": 1235000,
-      "high": 1698000,
+      "low": 1410000,
+      "central": 1681000,
+      "high": 2311000,
       "unit": "USD/MW",
       "kind": "source",
       "source_ids": [
         "SRC-16",
-        "SRC-15"
+        "SRC-15",
+        "SRC-21"
       ],
-      "year": 2015,
+      "year": 2025,
       "geography": "United States (data centers federales y de laboratorio, 143-616 kW de TI)",
       "confidence": "low",
-      "justification": "Bajo: USD 134.057 / 0,143 MW (OSTI 982930, paquete completo de buenas practicas). Central: USD 761.000 / 0,616 MW (LBNL Agency X, gestion de aire + CRAH). Alto: USD 1.046.000 / 0,616 MW (LBNL Agency X, total de medidas).",
-      "limitations": "Data centers chicos: por economia de escala puede sobrestimar en facilities grandes. Dolares de 2009-2015 sin ajuste por inflacion. Instalaciones legacy de gobierno y laboratorio.",
+      "justification": "Costo instalado / carga de TI, ajustado a USD 2025 con CPI-U (DEC-08). Bajo: 134.057 / 0,143 MW x 1,50. Central: 761.000 / 0,616 MW x 1,36. Alto: 1.046.000 / 0,616 MW x 1,36.",
+      "limitations": "Data centers chicos: por economia de escala puede sobrestimar en facilities grandes. El CPI-U mide inflacion general; la construccion de data centers se encarecio mas rapido, asi que el ajuste puede quedarse corto. Instalaciones legacy de gobierno y laboratorio.",
       "verified": false,
       "page": "OSTI 982930: pp. 1, 5, 16; LBNL Agency X: Tabla 1 (p. 5) y Tabla 2 (p. 7) - segun lectura automatica, confirmar"
     }

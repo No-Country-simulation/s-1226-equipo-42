@@ -5,7 +5,7 @@
     "status": "preliminary_seed",
     "last_updated": "2026-12-12",
     "maintainer": "Cami — Data Science & Dominio (Equipo 42)",
-    "notes": "Valores candidatos con fuentes publicas (S2-01). Aun NO verificados pagina por pagina contra el PDF original, por eso el estado sigue en preliminary_seed. Unidades: los MW son capacidad de TI (potencia disponible para equipos de TI, sin refrigeracion); la utilizacion es consumo promedio de TI / capacidad de TI (DEC-02). El costo por MW varado se valua a precio de alquiler de mercado (DEC-01). La utilizacion de referencia es la misma para los tres tipos de cooling (DEC-04). El costo de implementacion (ASM-010) se calibro con casos documentados por DOE/LBNL (DEC-05). PUE por cooling actualizado con LBNL 2024, Figura 4.5 (DEC-07). Detalle de fuentes y decisiones: data/FUENTES_Y_VALORES_CANDIDATOS.md y data/benchmarks_candidatos_v0.1.json."
+    "notes": "Valores candidatos con fuentes publicas (S2-01). Aun NO verificados pagina por pagina contra el PDF original, por eso el estado sigue en preliminary_seed. Unidades: los MW son capacidad de TI (potencia disponible para equipos de TI, sin refrigeracion); la utilizacion es consumo promedio de TI / capacidad de TI (DEC-02). El costo por MW varado se valua a precio de alquiler de mercado (DEC-01). La utilizacion de referencia es la misma para los tres tipos de cooling (DEC-04). El costo de implementacion (ASM-010) se calibro con casos documentados por DOE/LBNL (DEC-05), ajustado por inflacion con el CPI-U a dolares de 2025 (DEC-08). PUE por cooling actualizado con LBNL 2024, Figura 4.5 (DEC-07). Detalle de fuentes y decisiones: data/FUENTES_Y_VALORES_CANDIDATOS.md y data/benchmarks_candidatos_v0.1.json."
   },
   "assumptions": [
     {
@@ -156,17 +156,17 @@
       "id": "ASM-010",
       "variable": "recovery_implementation_cost_per_mw",
       "cooling_type": "all",
-      "low": 937000.0,
-      "central": 1235000.0,
-      "high": 1698000.0,
+      "low": 1410000.0,
+      "central": 1681000.0,
+      "high": 2311000.0,
       "unit": "USD/MW",
-      "source": "Bajo: LBNL / DOE, 'Wireless Sensor Network and Control for Datacenter Cooling Best Practices' (OSTI 982930): paquete completo (sensores, controles, VFD, contencion de pasillo caliente, blanking) = USD 134.057 para 143 kW de TI. Central: LBNL, 'Data Center Energy Efficiency Assessment - Agency X' (2015), Tabla 1: programa de gestion de aire + reconstruccion de CRAH = USD 761.000 para 616 kW de TI. Alto: mismo informe LBNL, total de medidas = USD 1.046.000 para 616 kW de TI.",
-      "year": 2015,
+      "source": "Bajo: LBNL / DOE, 'Wireless Sensor Network and Control for Datacenter Cooling Best Practices' (OSTI 982930): paquete completo (sensores, controles, VFD, contencion de pasillo caliente, blanking) = USD 134.057 para 143 kW de TI. Central: LBNL, 'Data Center Energy Efficiency Assessment - Agency X' (2015), Tabla 1: programa de gestion de aire + reconstruccion de CRAH = USD 761.000 para 616 kW de TI. Alto: mismo informe LBNL, total de medidas = USD 1.046.000 para 616 kW de TI. Ajustado a dolares de 2025 con el CPI-U de BLS (promedios anuales: 2009 = 214,537; 2015 = 237,017; 2025 = 322,6).",
+      "year": 2025,
       "geography": "United States (data centers federales y de laboratorio, 143-616 kW de TI)",
       "confidence": "low",
       "status": "preliminary_seed",
-      "justification": "DEC-05 (12/12): costo instalado de medidas reales de recuperacion (telemetria/DCIM, gestion de aire, rebalanceo termico) dividido por la carga de TI del data center evaluado. Bajo = 134.057 / 0,143 MW; central = 761.000 / 0,616 MW; alto = 1.046.000 / 0,616 MW. Con estos valores el tiempo de recuperacion central queda en ~10 meses (rango ~4-30), consistente con los casos DOE/LBNL de 1 a 3,3 anos de payback por ahorro de energia.",
-      "limitations": "Casos de data centers chicos (143 y 616 kW de TI): por economia de escala, el costo por MW probablemente sea menor en facilities grandes, asi que puede sobrestimar. Dolares nominales de 2009-2015 sin ajuste por inflacion. Instalaciones legacy de gobierno y laboratorio. Un paquete solo de controles cuesta menos (~USD 0,4 M/MW en OSTI 982930)."
+      "justification": "DEC-05 y DEC-08: costo instalado de medidas reales de recuperacion dividido por la carga de TI del data center evaluado, llevado a dolares de 2025 con el CPI-U. Bajo = 134.057 / 0,143 MW x 1,50 (2009); central = 761.000 / 0,616 MW x 1,36 (2015); alto = 1.046.000 / 0,616 MW x 1,36 (2015). Con estos valores el tiempo de recuperacion queda en ~6 / 14 / 41 meses, dentro del rango de 1 a 3,3 anos de los casos DOE/LBNL.",
+      "limitations": "Data centers chicos (143 y 616 kW de TI): por economia de escala puede sobrestimar en facilities grandes. El CPI-U mide inflacion general; la construccion de data centers se encarecio mas rapido (JLL: +7 % anual 2020-2025), asi que el ajuste puede quedarse corto. Instalaciones legacy de gobierno y laboratorio."
     }
   ]
 }

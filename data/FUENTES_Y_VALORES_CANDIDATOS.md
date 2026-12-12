@@ -31,7 +31,7 @@ Estos son los valores que hoy lee el motor. Respetan las 10 variables del esquem
 | ASM-007 | electricity\_cost\_kwh | 0,0837 | 0,11 | 0,1387 | USD/kWh | EIA, Tabla 5.3 | Alta |
 | ASM-008 | annual\_infra\_cost\_per\_mw | 1.920.000 | 2.355.000 | 3.300.000 | USD/MW-año | CBRE (DEC-01) | Media |
 | ASM-009 | recoverable\_share\_pct | 30 | 50 | 70 | % | Supuesto; evidencia indirecta Microsoft Flex | Baja |
-| ASM-010 | recovery\_implementation\_cost\_per\_mw | 937.000 | 1.235.000 | 1.698.000 | USD/MW | DOE/LBNL: OSTI 982930 y evaluación LBNL Agency X (DEC-05) | Baja |
+| ASM-010 | recovery\_implementation\_cost\_per\_mw | 1.410.000 | 1.681.000 | 2.311.000 | USD/MW | DOE/LBNL: OSTI 982930 y evaluación LBNL Agency X (DEC-05), ajustado a USD 2025 con CPI-U (DEC-08) | Baja |
 
 ## Decisiones del 12/12
 
@@ -67,6 +67,26 @@ El LBNL simula el PUE de los data centers de EE. UU. en 2023 (Figura 4.5, p. 46 
 Con estos valores, el motor ordena correctamente los tipos de cooling (20 MW, 62 %, valor central): aire 15,9 %, híbrido 13,9 %, líquido 11,9 % de capacidad varada.
 
 **Búsqueda con DeepSeek:** se usó solo como guía. Su respuesta cita varias URL que no se pudieron verificar o que parecen inventadas (registros de Zenodo, identificadores de ScienceDirect, una URL de Statista). Además, atribuye al LBNL un rango "híbrido 1,32–1,43" que no figura en las Figuras 4.4 ni 4.5. Ninguno de esos datos se cargó en el dataset.
+
+## Ajuste por inflación del costo de implementación (DEC-08)
+
+Los costos de los casos DOE/LBNL están en dólares de 2009 y 2015. Se llevaron a dólares de 2025 con el índice de precios al consumidor de EE. UU. (CPI-U, Bureau of Labor Statistics): valor 2025 = valor original × CPI 2025 ÷ CPI del año del dato.
+
+| Año | CPI-U promedio anual | Factor a 2025 |
+| --- | --- | --- |
+| 2009 | 214,537 | 1,50 |
+| 2015 | 237,017 | 1,36 |
+| 2025 | 322,6 | — |
+
+| Escenario | Original (USD/MW) | Ajustado (USD 2025/MW) |
+| --- | --- | --- |
+| Bajo (OSTI 982930, 2009) | 937.000 | 1.410.000 |
+| Central (LBNL Agency X, 2015) | 1.235.000 | 1.681.000 |
+| Alto (LBNL Agency X, 2015) | 1.698.000 | 2.311.000 |
+
+Con estos valores, el tiempo de recuperación (20 MW, 62 %, aire) pasa de unos 4 / 10 / 30 meses a **5,9 / 14,0 / 40,7 meses**. El escenario alto (unos 3,4 años) queda en el rango de 1 a 3,3 años de los casos documentados por el DOE.
+
+**Limitaciones:** el CPI-U mide la inflación general, y la construcción de data centers se encareció más rápido (según JLL, un 7 % anual compuesto entre 2020 y 2025), así que el ajuste puede quedarse corto. En sentido contrario, por economía de escala, el costo por MW probablemente sea menor en facilities grandes que en los casos de 143 y 616 kW.
 
 ## 1. PUE por tipo de cooling
 
@@ -178,3 +198,4 @@ Estos datos sirven para la validación del 16/12, no como parámetros del modelo
 - [Uptime Institute Intelligence — IT power utilization](https://intelligence.uptimeinstitute.com/pdf-download/node/154771)
 - [PowerNap: Eliminating Server Idle Power (ASPLOS 2009)](https://dx.doi.org/10.1145/1508284.1508269)
 - [LBNL — 2024 United States Data Center Energy Usage Report (LBNL-2001637), Figuras 4.4 y 4.5](https://eta-publications.lbl.gov/sites/default/files/2024-12/us_data_center_energy_usage_report_lbnl-2001637.pdf)
+- [BLS — Consumer Price Index (CPI-U)](https://www.bls.gov/cpi/); serie histórica en [FRED, CUUS0000SA0](https://fred.stlouisfed.org/data/CUUS0000SA0)
