@@ -6,6 +6,7 @@ import json
 import logging
 import statistics
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -385,3 +386,152 @@ def test_ec08_latency_benchmark_100_requests_p95_under_25ms() -> None:
         f"\n[EC-08 BENCHMARK] 100 calls -> p50={p50:.2f}ms | p95={p95:.2f}ms | max={max_ms:.2f}ms"
     )
     assert p95 < 25.0, f"p95 latency {p95:.2f}ms exceeded 25ms target"
+
+
+def test_dockerfile_static_contract_single_source_of_truth() -> None:
+    """PR #2 Final Check 1: Dockerfile uses --no-proxy-headers, TRUSTED_PROXIES, HEALTHCHECK."""
+    dockerfile_path = Path(__file__).resolve().parents[1] / "Dockerfile"
+    content = dockerfile_path.read_text(encoding="utf-8")
+
+    assert "--no-proxy-headers" in content
+    assert "--workers" in content and '"1"' in content
+    assert "--no-access-log" in content
+    assert "TRUSTED_PROXIES" in content
+    assert "HEALTHCHECK" in content
+    assert "http://127.0.0.1:8000/health" in content
+    assert "--proxy-headers" not in content
+    assert "FORWARDED_ALLOW_IPS" not in content
+
+
+def test_cors_options_preflight_receives_defensive_headers_and_request_id() -> None:
+    """PR #2 Final Check 2: Outer ASGI layer decorates CORS OPTIONS preflight responses."""
+    allowed_origin = "http://localhost:5173"
+    app = create_app(
+        settings=ApiSettings(cors_origins=allowed_origin),
+        rate_limit_enabled=False,
+    )
+    with TestClient(app) as client:
+        resp = client.options(
+            "/api/v1/estimate",
+            headers={
+                "Origin": allowed_origin,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "Content-Type",
+            },
+        )
+
+    assert resp.status_code == 200
+    assert resp.headers["Access-Control-Allow-Origin"] == allowed_origin
+    assert resp.headers["X-Content-Type-Options"] == "nosniff"
+    assert resp.headers["X-Frame-Options"] == "DENY"
+    assert resp.headers["Cache-Control"] == "no-store"
+    assert len(resp.headers["X-Request-ID"]) >= 32
+
+
+def test_payload_over_16kb_rejected_with_413_content_length_and_chunked() -> None:
+    """PR #2 Final Check 3: Rejects >16KB bodies via Content-Length and chunked transfer."""
+    allowed_origin = "http://localhost:5173"
+    app = create_app(
+        settings=ApiSettings(cors_origins=allowed_origin),
+        rate_limit_enabled=False,
+    )
+    oversized_bytes = b'{"facility_mw":20,"pad":"' + (b"a" * 17_000) + b'"}'
+
+    with TestClient(app) as client:
+        # 1. Explicit Content-Length fast-path
+        resp_cl = client.post(
+            "/api/v1/estimate",
+            content=oversized_bytes,
+            headers={
+                "Content-Type": "application/json",
+                "Origin": allowed_origin,
+            },
+        )
+        # 2. Streamed / chunked body without Content-Length header
+        chunk_1 = b'{"facility_mw":20,"pad":"' + (b"b" * 9_000)
+        chunk_2 = (b"c" * 9_000) + b'"}'
+        resp_chunked = client.post(
+            "/api/v1/estimate",
+            content=iter([chunk_1, chunk_2]),
+            headers={
+                "Content-Type": "application/json",
+                "Origin": allowed_origin,
+            },
+        )
+
+    for resp in (resp_cl, resp_chunked):
+        assert resp.status_code == 413
+        body = resp.json()
+        assert body["error"]["code"] == "PAYLOAD_TOO_LARGE"
+        assert body["error"]["request_id"] == resp.headers["X-Request-ID"]
+        assert resp.headers["Cache-Control"] == "no-store"
+        assert resp.headers["X-Content-Type-Options"] == "nosniff"
+        assert resp.headers["X-Frame-Options"] == "DENY"
+        assert resp.headers["Access-Control-Allow-Origin"] == allowed_origin
+
+
+def test_request_id_consistency_across_413_422_429_and_500_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR #2 Final Check 4: Every error envelope carries error.request_id == X-Request-ID."""
+    # 413 + 422 validation
+    app_basic = create_app(rate_limit_enabled=False)
+    with TestClient(app_basic) as client:
+        r413 = client.post(
+            "/api/v1/estimate",
+            content=b"x" * 17_000,
+            headers={"Content-Type": "application/json"},
+        )
+        r422 = client.post(
+            "/api/v1/estimate",
+            json={"facility_mw": -1, "current_utilization_pct": 50, "cooling_type": "air-cooled"},
+        )
+
+    assert r413.status_code == 413
+    assert r413.json()["error"]["request_id"] == r413.headers["X-Request-ID"]
+    assert r422.status_code == 422
+    assert r422.json()["error"]["request_id"] == r422.headers["X-Request-ID"]
+
+    # 429 rate limit
+    app_rl = create_app(rate_limit_enabled=True, rate_limit_per_minute=1)
+    valid_payload = {
+        "facility_mw": 20.0,
+        "current_utilization_pct": 55.0,
+        "cooling_type": "air-cooled",
+    }
+    with TestClient(_PeerOverrideASGI(app_rl, "198.51.100.42")) as client:
+        assert client.post("/api/v1/estimate", json=valid_payload).status_code == 200
+        r429 = client.post("/api/v1/estimate", json=valid_payload)
+    assert r429.status_code == 429
+    assert r429.json()["error"]["request_id"] == r429.headers["X-Request-ID"]
+
+    # 500 internal error
+    def _boom(*args: object, **kwargs: object) -> object:
+        raise RuntimeError("INTERNAL_CONSISTENCY_CHECK")
+
+    monkeypatch.setattr(api_routes, "run_full_estimate", _boom)
+    with TestClient(app_basic) as client:
+        r500 = client.post("/api/v1/estimate", json=valid_payload)
+    assert r500.status_code == 500
+    assert r500.json()["error"]["request_id"] == r500.headers["X-Request-ID"]
+
+
+def test_docs_enabled_false_disables_openapi_and_swagger_ui() -> None:
+    """PR #2 Final Check 7: DOCS_ENABLED=false hides /docs, /redoc, and /openapi.json with 404."""
+    app_no_docs = create_app(docs_enabled=False, rate_limit_enabled=False)
+    with TestClient(app_no_docs) as client:
+        assert client.get("/docs").status_code == 404
+        assert client.get("/redoc").status_code == 404
+        assert client.get("/openapi.json").status_code == 404
+
+    app_with_docs = create_app(docs_enabled=True, rate_limit_enabled=False)
+    with TestClient(app_with_docs) as client:
+        assert client.get("/docs").status_code == 200
+        assert client.get("/openapi.json").status_code == 200
+
+
+def test_default_rate_limit_calibrated_for_interactive_ux() -> None:
+    cfg = ApiSettings()
+    assert cfg.rate_limit_per_minute == 120
+    assert cfg.max_request_body_bytes == 16_384
+    assert cfg.docs_enabled is True

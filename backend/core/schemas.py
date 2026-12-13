@@ -279,11 +279,12 @@ class EstimateOutput(BaseModel):
 
 
 class HealthResponse(BaseModel):
-    """Response payload for GET /api/v1/health."""
+    """Response payload for GET /health and GET /api/v1/health."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     status: Literal["ok"]
     model_version: str
     dataset_version: str
+    dataset_status: DatasetStatus
     assumptions_loaded: int = Field(..., ge=1)

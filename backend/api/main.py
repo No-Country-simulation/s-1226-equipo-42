@@ -1,8 +1,10 @@
-"""FastAPI application composition root (DA-01, DA-03, EC-02, RNF10, trusted-proxy OCI)."""
+"""FastAPI application composition root (DA-01, DA-03, EC-02, RNF10, 3-layer ASGI onion)."""
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
+import json
 import logging
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -16,10 +18,14 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
 from backend.api.config import ApiSettings, IPNetwork, load_settings
-from backend.api.middleware import SecurityPrivacyASGIMiddleware
-from backend.api.routes import build_v1_router
+from backend.api.middleware import (
+    PrivacyAndPayloadBoundaryMiddleware,
+    SecurityHeadersLoggingASGIMiddleware,
+)
+from backend.api.routes import build_health_payload, build_v1_router
 from backend.core.constants import MODEL_VERSION, NumericOverflowError
 from backend.core.loader import BenchmarkRepository, JsonBenchmarkLoader
+from backend.core.schemas import BenchmarkDataset, HealthResponse
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 
@@ -56,11 +62,11 @@ def extract_client_ip(
     request: Request,
     trusted_networks: tuple[IPNetwork, ...] = (),
 ) -> str:
-    """Extract client identity safely with trusted-proxy validation (anti-XFF spoofing).
+    """Extract client identity safely using TRUSTED_PROXIES as the single source of truth.
 
-    - Direct peer NOT in `trusted_networks`: ignores `X-Forwarded-For` completely and returns
-      the direct peer address.
-    - Direct peer IN `trusted_networks`: walks `X-Forwarded-For` right-to-left, skips any hop
+    - Direct TCP peer NOT in `trusted_networks`: ignores `X-Forwarded-For` completely and returns
+      the direct peer address (anti-spoofing).
+    - Direct TCP peer IN `trusted_networks`: walks `X-Forwarded-For` right-to-left, skips any hop
       that is also a trusted proxy, and returns the first valid untrusted IP (fallback: peer).
     Used strictly in-memory for SlowAPI buckets; NEVER logged alongside operator inputs.
     """
@@ -85,6 +91,26 @@ def extract_client_ip(
     return str(peer_ip)
 
 
+def compute_dataset_etag(dataset: BenchmarkDataset) -> str:
+    """Compute a deterministic strong ETag from the immutable loaded benchmark catalog."""
+    canonical = json.dumps(
+        dataset.model_dump(),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    ).encode("utf-8")
+    digest_prefix = hashlib.sha256(canonical).hexdigest()[:16]
+    return f'"{dataset.metadata.dataset_version}-{digest_prefix}"'
+
+
+def _get_request_id(request: Request) -> str:
+    state_rid = getattr(request.state, "request_id", None)
+    if isinstance(state_rid, str) and state_rid:
+        return state_rid
+    scope_rid = request.scope.get("request_id")
+    return str(scope_rid) if scope_rid else "unknown"
+
+
 def _build_ip_key_func(trusted_networks: tuple[IPNetwork, ...]) -> Callable[[Request], str]:
     def _key_func(request: Request) -> str:
         return extract_client_ip(request, trusted_networks=trusted_networks)
@@ -104,8 +130,10 @@ def create_app(
     benchmark_repo: BenchmarkRepository | None = None,
     rate_limit_enabled: bool | None = None,
     rate_limit_per_minute: int | None = None,
+    docs_enabled: bool | None = None,
+    max_request_body_bytes: int | None = None,
 ) -> FastAPI:
-    """Create and wire the stateless FastAPI application with injected dependencies."""
+    """Create and wire the stateless FastAPI application with 3-layer ASGI onion."""
     cfg = settings or load_settings()
     _configure_logging(cfg.log_level)
 
@@ -120,6 +148,13 @@ def create_app(
         if rate_limit_per_minute is not None
         else cfg.rate_limit_per_minute
     )
+    effective_docs_enabled = docs_enabled if docs_enabled is not None else cfg.docs_enabled
+    effective_max_body = (
+        max_request_body_bytes
+        if max_request_body_bytes is not None
+        else cfg.max_request_body_bytes
+    )
+
     rate_limit_rule = f"{rl_per_min}/minute"
     trusted_networks = cfg.parsed_trusted_proxy_networks()
     limiter = Limiter(
@@ -131,7 +166,9 @@ def create_app(
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         # Load and validate benchmarks.json once at startup into immutable memory (DA-03)
-        application.state.benchmarks = repo.load()
+        dataset = repo.load()
+        application.state.benchmarks = dataset
+        application.state.benchmarks_etag = compute_dataset_etag(dataset)
         yield
 
     application = FastAPI(
@@ -141,15 +178,22 @@ def create_app(
             "financial impact, and OAT sensitivity using auditable public benchmarks."
         ),
         version=MODEL_VERSION,
+        docs_url="/docs" if effective_docs_enabled else None,
+        redoc_url="/redoc" if effective_docs_enabled else None,
+        openapi_url="/openapi.json" if effective_docs_enabled else None,
         lifespan=lifespan,
     )
 
     application.state.limiter = limiter
 
-    # Middleware order (LIFO): SecurityPrivacyASGIMiddleware INSIDE, CORSMiddleware OUTSIDE.
-    # This guarantees that 500 responses generated by SecurityPrivacyASGIMiddleware flow out
-    # through CORSMiddleware and retain Access-Control-Allow-Origin for allowed origins.
-    application.add_middleware(SecurityPrivacyASGIMiddleware)
+    # 3-layer ASGI onion (Starlette wraps middlewares in LIFO order):
+    #   OUTER:  SecurityHeadersLoggingASGIMiddleware (registered LAST)
+    #   MIDDLE: CORSMiddleware                       (registered SECOND)
+    #   INNER:  PrivacyAndPayloadBoundaryMiddleware  (registered FIRST)
+    application.add_middleware(
+        PrivacyAndPayloadBoundaryMiddleware,
+        max_body_bytes=effective_max_body,
+    )
     application.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.parsed_cors_origins(),
@@ -157,6 +201,7 @@ def create_app(
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Content-Type", "X-Request-ID"],
     )
+    application.add_middleware(SecurityHeadersLoggingASGIMiddleware)
 
     @application.exception_handler(RequestValidationError)
     async def validation_exception_handler(
@@ -184,6 +229,7 @@ def create_app(
                     "message": (
                         "Invalid request payload. Verify input bounds and cooling_type enum."
                     ),
+                    "request_id": _get_request_id(request),
                     "details": details,
                 }
             },
@@ -199,6 +245,7 @@ def create_app(
                 "error": {
                     "code": "NUMERIC_OVERFLOW",
                     "message": "Input values exceed safe numerical computation bounds.",
+                    "request_id": _get_request_id(request),
                     "details": [],
                 }
             },
@@ -214,10 +261,16 @@ def create_app(
                 "error": {
                     "code": "RATE_LIMIT_EXCEEDED",
                     "message": "Rate limit exceeded. Please retry later.",
+                    "request_id": _get_request_id(request),
                     "details": [],
                 }
             },
         )
+
+    @application.get("/health", response_model=HealthResponse, tags=["health"])
+    async def root_health(request: Request) -> HealthResponse:
+        dataset: BenchmarkDataset = request.app.state.benchmarks
+        return build_health_payload(dataset)
 
     application.include_router(build_v1_router(limiter=limiter, rate_limit_rule=rate_limit_rule))
     return application
