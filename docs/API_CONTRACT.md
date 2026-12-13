@@ -9,18 +9,27 @@
 
 ## Políticas Transversales
 1. **Privacidad (`EC-02` / `RNF8`):** La API es 100% stateless. Ningún endpoint persiste inputs del operador ni registra valores del payload ni IPs de clientes en logs de aplicación (incluyendo eventos `429` de SlowAPI y excepciones `500`).
-2. **Frontera ASGI, Headers Defensivos y CORS en `500`:** El middleware ASGI puro (`SecurityPrivacyASGIMiddleware`) se monta **por dentro** de `CORSMiddleware`. Todas las respuestas —incluyendo `422`, `429` y errores internos `500`— garantizan `X-Request-ID`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` y conservan `Access-Control-Allow-Origin` para orígenes permitidos. Específicamente `POST /api/v1/estimate` es stateless y devuelve **`Cache-Control: no-store`** en todos los estados (`200`, `422`, `429`, `500`).
-3. **Rate Limiting Trusted-Proxy & Despliegue OCI (`RNF10`):**
-   - `POST /api/v1/estimate` está limitado a `60/minute` por cliente (configurable vía `RATE_LIMIT_PER_MINUTE`).
-   - **Política anti-spoofing (`TRUSTED_PROXIES` / `FORWARDED_ALLOW_IPS`):** En acceso directo (peer fuera de `TRUSTED_PROXIES`, por defecto `127.0.0.1,::1`) se ignora completamente `X-Forwarded-For`. Solo cuando el peer directo pertenece a `TRUSTED_PROXIES` (IP o CIDR, p. ej. Caddy/NGINX en OCI con `FORWARDED_ALLOW_IPS="127.0.0.1"`), se recorre `X-Forwarded-For` de **derecha a izquierda**, descartando proxies confiables hasta obtener el primer IP válido no confiable.
-   - **Despliegue single-worker y escalado:** El contenedor Docker ejecuta explícitamente `--workers 1` con almacenamiento en memoria (`RATE_LIMIT_STORAGE_URI=memory://`). Si se escala a múltiples workers o réplicas, configurar `RATE_LIMIT_STORAGE_URI` apuntando a un backend compartido (por ejemplo `redis://host:6379/0`).
-4. **Errores limpios:** Ninguna respuesta de error (`422`, `429`, `500`) expone stack traces, rutas locales del servidor, versiones internas, valores del usuario ni nombres de campos desconocidos (`extra_forbidden` se sanitiza como `unknown_field`).
+2. **Cebolla ASGI de 3 Capas, Headers Defensivos y CORS Universal:**
+   - Orden de capas de afuera hacia adentro: `SecurityHeadersLoggingASGIMiddleware` (externa) → `CORSMiddleware` (intermedia) → `PrivacyAndPayloadBoundaryMiddleware` (interna).
+   - **Todas** las respuestas HTTP —incluyendo preflights `OPTIONS`, `304`, `413`, `422`, `429` y errores internos `500`— garantizan `X-Request-ID`, `X-Content-Type-Options: nosniff` y `X-Frame-Options: DENY`, además de conservar `Access-Control-Allow-Origin` para orígenes permitidos.
+   - `POST /api/v1/estimate` es 100% stateless y devuelve **`Cache-Control: no-store`** en todos los estados (`200`, `413`, `422`, `429`, `500`).
+   - Todos los errores (`413`, `422`, `429`, `500`) incluyen `error.request_id` idéntico al header `X-Request-ID`.
+3. **Límite de Payload (`413 PAYLOAD_TOO_LARGE`):** Todo request HTTP cuyo body supere `MAX_REQUEST_BODY_BYTES` (por defecto **16 KB / 16 384 bytes**, verificado tanto por `Content-Length` como por conteo de chunks en `Transfer-Encoding: chunked`) es rechazado con `413 PAYLOAD_TOO_LARGE` antes de entrar al router.
+4. **Modelo Unificado de Confianza de Proxies, Cuota Interactiva y Despliegue OCI (`RNF10`):**
+   - **Única fuente de verdad (`TRUSTED_PROXIES`):** Uvicorn corre explícitamente con `--no-proxy-headers` (sin `FORWARDED_ALLOW_IPS`). La aplicación evalúa únicamente `TRUSTED_PROXIES` (por defecto `127.0.0.1,::1`, soportando IPs y CIDRs) contra el peer TCP real (`request.client.host`). Si el peer no pertenece a `TRUSTED_PROXIES`, se ignora `X-Forwarded-For` (anti-spoofing); si pertenece, se recorre `X-Forwarded-For` de **derecha a izquierda** saltando proxies confiables hasta obtener el primer IP válido no confiable.
+   - **Topologías OCI con Caddy/NGINX:**
+     - *Opción A (Docker Compose en red interna privada):* configurar `TRUSTED_PROXIES` con la IP o subred CIDR privada del contenedor proxy (p. ej. `172.20.0.2` o `172.20.0.0/24`).
+     - *Opción B (Proxy en host OCI hacia puerto publicado del contenedor):* configurar `TRUSTED_PROXIES` con la IP del bridge gateway de Docker (p. ej. `172.17.0.1`) o `127.0.0.1`.
+   - **Cuota interactiva y debounce:** `POST /api/v1/estimate` usa por defecto `120/minute` (`RATE_LIMIT_PER_MINUTE=120`) para soportar sliders interactivos y Demo Day sin falsos `429` (se recomienda igualmente **debounce de 250–300 ms** en el frontend).
+   - **Despliegue single-worker y escalado:** El contenedor Docker corre con `--workers 1` y `RATE_LIMIT_STORAGE_URI=memory://`. **Prerequisito para escalar sobre `--workers 1` o múltiples réplicas:** configurar un backend compartido Redis (`RATE_LIMIT_STORAGE_URI=redis://host:6379/0`).
+5. **Control de OpenAPI (`DOCS_ENABLED`):** La variable `DOCS_ENABLED` (default `true`) habilita o deshabilita `/docs`, `/redoc` y `/openapi.json` (`404` cuando es `false`).
+6. **Errores limpios:** Ninguna respuesta de error (`413`, `422`, `429`, `500`) expone stack traces, rutas locales del servidor, versiones internas, valores del usuario ni nombres de campos desconocidos (`extra_forbidden` se sanitiza como `unknown_field`).
 
 ---
 
-## 1. `GET /api/v1/health`
+## 1. `GET /health` y `GET /api/v1/health`
 
-Verifica la disponibilidad del servicio y la carga correcta del dataset en memoria.
+Verifica la disponibilidad del servicio (`HEALTHCHECK` Docker usa `GET /health`), la versión del modelo y el estado del dataset cargado en memoria.
 
 ### Respuesta `200 OK`
 ```json
@@ -28,6 +37,7 @@ Verifica la disponibilidad del servicio y la carga correcta del dataset en memor
   "status": "ok",
   "model_version": "0.1.0",
   "dataset_version": "0.1.0-seed",
+  "dataset_status": "preliminary_seed",
   "assumptions_loaded": 10
 }
 ```
@@ -36,7 +46,10 @@ Verifica la disponibilidad del servicio y la carga correcta del dataset en memor
 
 ## 2. `GET /api/v1/assumptions`
 
-Expone todos los supuestos públicos cargados en memoria desde `data/benchmarks.json` (`RF8`, `DA-03`).
+Expone todos los supuestos públicos cargados en memoria desde `data/benchmarks.json` (`RF8`, `DA-03`) con caché HTTP condicional.
+
+- **Headers de caché:** `ETag` determinista (`"<dataset_version>-<sha256_16>"`) y `Cache-Control: public, max-age=300`.
+- **Revalidación (`If-None-Match`):** Si el cliente envía `If-None-Match` coincidente con el `ETag` vigente, el endpoint responde **`304 Not Modified`** sin body, conservando `ETag`, `Cache-Control: public, max-age=300`, `X-Request-ID` y headers defensivos.
 
 ### Respuesta `200 OK`
 ```json
@@ -234,12 +247,24 @@ Ejecuta el motor cuantitativo determinístico (`low / central / high` en `float6
 
 ### Errores Estándar
 
+#### `413 Payload Too Large` (Body > 16 KB)
+```json
+{
+  "error": {
+    "code": "PAYLOAD_TOO_LARGE",
+    "message": "Request body exceeds maximum allowed size.",
+    "request_id": "550e8400-e29b-41d4-a716-446655440000"
+  }
+}
+```
+
 #### `422 Unprocessable Entity` (Error de validación de entrada)
 ```json
 {
   "error": {
     "code": "VALIDATION_ERROR",
     "message": "Invalid request payload. Verify input bounds and cooling_type enum.",
+    "request_id": "550e8400-e29b-41d4-a716-446655440000",
     "details": [
       {
         "field": "body.facility_mw",
@@ -257,6 +282,7 @@ Ejecuta el motor cuantitativo determinístico (`low / central / high` en `float6
   "error": {
     "code": "RATE_LIMIT_EXCEEDED",
     "message": "Rate limit exceeded. Please retry later.",
+    "request_id": "550e8400-e29b-41d4-a716-446655440000",
     "details": []
   }
 }

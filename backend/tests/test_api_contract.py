@@ -35,8 +35,9 @@ def client() -> TestClient:
         yield test_client
 
 
-def test_health_endpoint_contract(client: TestClient) -> None:
-    resp = client.get("/api/v1/health")
+@pytest.mark.parametrize("health_path", ["/health", "/api/v1/health"])
+def test_health_endpoint_contract(client: TestClient, health_path: str) -> None:
+    resp = client.get(health_path)
     assert resp.status_code == 200
     assert "X-Request-ID" in resp.headers
 
@@ -45,8 +46,26 @@ def test_health_endpoint_contract(client: TestClient) -> None:
         "status": "ok",
         "model_version": "0.1.0",
         "dataset_version": "0.1.0-seed",
+        "dataset_status": "preliminary_seed",
         "assumptions_loaded": 10,
     }
+
+
+def test_assumptions_endpoint_etag_and_304_not_modified(client: TestClient) -> None:
+    first = client.get("/api/v1/assumptions")
+    assert first.status_code == 200
+    etag = first.headers.get("ETag")
+    assert etag and etag.startswith('"0.1.0-seed-') and etag.endswith('"')
+    assert first.headers["Cache-Control"] == "public, max-age=300"
+
+    second = client.get("/api/v1/assumptions", headers={"If-None-Match": etag})
+    assert second.status_code == 304
+    assert second.content == b""
+    assert second.headers["ETag"] == etag
+    assert second.headers["Cache-Control"] == "public, max-age=300"
+    assert second.headers["X-Content-Type-Options"] == "nosniff"
+    assert second.headers["X-Frame-Options"] == "DENY"
+    assert "X-Request-ID" in second.headers
 
 
 def test_assumptions_endpoint_contract(client: TestClient) -> None:

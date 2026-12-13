@@ -31,10 +31,13 @@ class ApiSettings(BaseSettings):
         description="Comma-separated list of allowed CORS origins.",
     )
     rate_limit_per_minute: int = Field(
-        default=60,
+        default=120,
         ge=1,
         le=10000,
-        description="Maximum requests per minute per client on POST /api/v1/estimate.",
+        description=(
+            "Maximum requests per minute per client on POST /api/v1/estimate "
+            "(calibrated to 120/min for interactive slider UX and Demo Day)."
+        ),
     )
     rate_limit_enabled: bool = Field(
         default=True,
@@ -45,15 +48,24 @@ class ApiSettings(BaseSettings):
         min_length=1,
         description=(
             "SlowAPI storage backend URI. Defaults to 'memory://' for single-worker OCI "
-            "deployment; configure e.g. 'redis://host:6379/0' when scaling to multi-worker."
+            "deployment; configure e.g. 'redis://host:6379/0' when scaling beyond --workers 1."
         ),
     )
     trusted_proxies: tuple[str, ...] | str = Field(
         default=("127.0.0.1", "::1"),
         description=(
-            "Trusted reverse-proxy IPs or CIDRs allowed to supply X-Forwarded-For "
-            "(comma-separated in TRUSTED_PROXIES env var)."
+            "Single source of truth for trusted reverse-proxy IPs or CIDRs allowed to "
+            "supply X-Forwarded-For (comma-separated in TRUSTED_PROXIES env var)."
         ),
+    )
+    docs_enabled: bool = Field(
+        default=True,
+        description="Expose interactive OpenAPI docs (/docs, /redoc, /openapi.json).",
+    )
+    max_request_body_bytes: int = Field(
+        default=16_384,
+        ge=1024,
+        description="Maximum allowed HTTP request body size in bytes (default 16 KB).",
     )
     benchmarks_path: Path | None = Field(
         default=None,
