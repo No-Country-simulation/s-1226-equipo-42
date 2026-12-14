@@ -1,4 +1,4 @@
-"""Decoupled benchmark repository protocol and JSON loader (DA-03, ARCH-DIP-001)."""
+"""Decoupled benchmark repository protocol and fail-fast JSON loader (DA-03, RNF4)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from typing import Protocol
 
 from pydantic import ValidationError
 
+from backend.core.constants import MAX_RNF4_SPREAD_RATIO
 from backend.core.schemas import BenchmarkDataset
 
 
@@ -23,11 +24,36 @@ class BenchmarkRepository(Protocol):
         ...
 
 
-class JsonBenchmarkLoader:
-    """Concrete file adapter that loads and caches benchmarks.json once in memory."""
+def validate_rnf4_spread(
+    dataset: BenchmarkDataset,
+    max_spread_ratio: float = MAX_RNF4_SPREAD_RATIO,
+) -> None:
+    """Enforce RNF4 usefulness gate: positive assumptions must keep high / low <= threshold."""
+    violations: list[str] = []
+    for item in dataset.assumptions:
+        if item.low > 0.0:
+            spread_ratio = item.high / item.low
+            if spread_ratio > max_spread_ratio:
+                violations.append(
+                    f"{item.id} ({item.variable}): high/low={spread_ratio:.2f} > {max_spread_ratio}"
+                )
+    if violations:
+        raise BenchmarkLoadError(
+            "RNF4 spread validation failed: " + "; ".join(violations)
+        )
 
-    def __init__(self, file_path: Path) -> None:
+
+class JsonBenchmarkLoader:
+    """Concrete file adapter that loads, validates fail-fast, and caches benchmarks.json."""
+
+    def __init__(
+        self,
+        file_path: Path,
+        *,
+        max_spread_ratio: float = MAX_RNF4_SPREAD_RATIO,
+    ) -> None:
         self._file_path = Path(file_path)
+        self._max_spread_ratio = max_spread_ratio
         self._cached: BenchmarkDataset | None = None
 
     @property
@@ -35,7 +61,7 @@ class JsonBenchmarkLoader:
         return self._file_path
 
     def load(self) -> BenchmarkDataset:
-        """Load, validate with Pydantic v2, and cache the dataset in memory."""
+        """Load, validate with Pydantic v2 + RNF4 spread gate, and cache once in memory."""
         if self._cached is not None:
             return self._cached
 
@@ -56,6 +82,8 @@ class JsonBenchmarkLoader:
             raise BenchmarkLoadError(
                 f"Benchmark dataset validation failed ({exc.error_count()} errors)."
             ) from exc
+
+        validate_rnf4_spread(dataset, max_spread_ratio=self._max_spread_ratio)
 
         self._cached = dataset
         return dataset

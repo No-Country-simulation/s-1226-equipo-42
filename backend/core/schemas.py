@@ -5,12 +5,21 @@ from __future__ import annotations
 import math
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from backend.core.constants import ENGINE_CONSTANTS
 
 CoolingType = Literal["air-cooled", "liquid-cooled", "hybrid"]
 AssumptionCoolingType = Literal["air-cooled", "liquid-cooled", "hybrid", "all"]
 ConfidenceLevel = Literal["preliminary", "low", "medium", "high"]
 DatasetStatus = Literal["preliminary_seed", "audited"]
+
+COMMON_ASSUMPTION_VARIABLES: tuple[str, ...] = (
+    "electricity_cost_kwh",
+    "annual_infra_cost_per_mw",
+    "recoverable_share_pct",
+    "recovery_implementation_cost_per_mw",
+)
 
 REQUIRED_ASSUMPTION_VARIABLES: frozenset[str] = frozenset(
     {
@@ -20,10 +29,7 @@ REQUIRED_ASSUMPTION_VARIABLES: frozenset[str] = frozenset(
         "utilization_benchmark_air",
         "utilization_benchmark_liquid",
         "utilization_benchmark_hybrid",
-        "electricity_cost_kwh",
-        "annual_infra_cost_per_mw",
-        "recoverable_share_pct",
-        "recovery_implementation_cost_per_mw",
+        *COMMON_ASSUMPTION_VARIABLES,
     }
 )
 
@@ -35,9 +41,9 @@ COOLING_VARIABLE_MAP: dict[CoolingType, tuple[str, str]] = {
 
 
 class DatasetMetadata(BaseModel):
-    """Metadata describing the loaded benchmark dataset version and provenance."""
+    """Immutable metadata describing the loaded benchmark dataset version and provenance."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     dataset_version: str = Field(..., min_length=1)
     model_version: str = Field(..., min_length=1)
@@ -48,9 +54,9 @@ class DatasetMetadata(BaseModel):
 
 
 class AssumptionItem(BaseModel):
-    """Single auditable benchmark assumption following RF8 specification."""
+    """Immutable auditable benchmark assumption following RF8 specification."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: str = Field(..., pattern=r"^ASM-\d{3}$")
     variable: str = Field(..., min_length=1)
@@ -87,12 +93,12 @@ class AssumptionItem(BaseModel):
 
 
 class BenchmarkDataset(BaseModel):
-    """Complete validated benchmark dataset loaded once in memory (DA-03)."""
+    """Complete immutable validated benchmark dataset loaded once in memory (DA-03)."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     metadata: DatasetMetadata
-    assumptions: list[AssumptionItem] = Field(..., min_length=1)
+    assumptions: tuple[AssumptionItem, ...] = Field(..., min_length=1)
 
     @model_validator(mode="after")
     def validate_completeness_and_uniqueness(self) -> BenchmarkDataset:
@@ -125,17 +131,31 @@ class BenchmarkDataset(BaseModel):
         pue_var, util_var = COOLING_VARIABLE_MAP[cooling_type]
         return self.get_by_variable(pue_var), self.get_by_variable(util_var)
 
+    def get_used_assumption_ids(self, cooling_type: CoolingType) -> list[str]:
+        """Return sorted ASM-xxx IDs strictly used for the requested cooling_type."""
+        pue_item, util_item = self.get_cooling_assumptions(cooling_type)
+        used = [
+            pue_item.id,
+            util_item.id,
+            *(self.get_by_variable(var).id for var in COMMON_ASSUMPTION_VARIABLES),
+        ]
+        return sorted(used)
+
 
 class EstimateInput(BaseModel):
-    """Validated operator inputs for POST /api/v1/estimate."""
+    """Validated immutable operator inputs for POST /api/v1/estimate."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     facility_mw: float = Field(
         ...,
         gt=0.0,
+        le=ENGINE_CONSTANTS.max_safe_facility_mw,
         allow_inf_nan=False,
-        description="Facility contracted/nameplate electrical capacity in MW (> 0).",
+        description=(
+            "Facility contracted/nameplate electrical capacity in MW "
+            "(0 < facility_mw <= 1,000,000)."
+        ),
     )
     current_utilization_pct: float = Field(
         ...,
@@ -149,11 +169,18 @@ class EstimateInput(BaseModel):
         description="Primary cooling architecture: air-cooled, liquid-cooled, or hybrid.",
     )
 
+    @field_validator("facility_mw", "current_utilization_pct")
+    @classmethod
+    def ensure_finite(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("Numeric input must be finite.")
+        return value
+
 
 class RangeValue(BaseModel):
     """Deterministic low/central/high range output with explicit unit (DA-02)."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     low: float = Field(..., ge=0.0, allow_inf_nan=False)
     central: float = Field(..., ge=0.0, allow_inf_nan=False)
@@ -175,7 +202,7 @@ class RangeValue(BaseModel):
 class EstimateOutputs(BaseModel):
     """Five mandatory quantitative outputs expressed as ranges with explicit units."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     stranded_capacity_pct: RangeValue
     stranded_capacity_mw: RangeValue
@@ -187,7 +214,7 @@ class EstimateOutputs(BaseModel):
 class UtilizationBenchmarkKPI(BaseModel):
     """Comparison of current utilization against cooling-specific benchmark central value."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     current: float = Field(..., ge=0.0, le=100.0, allow_inf_nan=False)
     benchmark_central: float = Field(..., ge=0.0, le=100.0, allow_inf_nan=False)
@@ -198,7 +225,7 @@ class UtilizationBenchmarkKPI(BaseModel):
 class EffectiveCapacityKPI(BaseModel):
     """Paid electrical capacity vs central effective productive capacity in MW."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     paid_mw: float = Field(..., gt=0.0, allow_inf_nan=False)
     effective_central_mw: float = Field(..., ge=0.0, allow_inf_nan=False)
@@ -208,7 +235,7 @@ class EffectiveCapacityKPI(BaseModel):
 class EstimateKPIs(BaseModel):
     """Three mandatory business KPIs."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     usd_per_mw_lost: RangeValue
     utilization_vs_benchmark_pct: UtilizationBenchmarkKPI
@@ -218,7 +245,7 @@ class EstimateKPIs(BaseModel):
 class SensitivityItem(BaseModel):
     """One-at-a-Time (OAT) sensitivity driver ranked for Tornado chart visualization (RF9)."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     rank: int = Field(..., ge=1)
     assumption_id: str = Field(..., min_length=1)
@@ -238,11 +265,12 @@ class SensitivityItem(BaseModel):
 class EstimateOutput(BaseModel):
     """Complete RF10 response payload for POST /api/v1/estimate."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     model_version: str
     dataset_version: str
     dataset_status: DatasetStatus
+    assumptions_used: list[str] = Field(..., min_length=1)
     inputs: EstimateInput
     outputs: EstimateOutputs
     kpis: EstimateKPIs
@@ -251,11 +279,12 @@ class EstimateOutput(BaseModel):
 
 
 class HealthResponse(BaseModel):
-    """Response payload for GET /api/v1/health."""
+    """Response payload for GET /health and GET /api/v1/health."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     status: Literal["ok"]
     model_version: str
     dataset_version: str
+    dataset_status: DatasetStatus
     assumptions_loaded: int = Field(..., ge=1)
