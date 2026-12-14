@@ -165,6 +165,7 @@ jobs:
             -X POST "http://127.0.0.1:18080/api/v1/estimate" \
             -H "Content-Type: application/json" \
             -H "Origin: ${ALLOWED_ORIGIN}" \
+            -H "Expect:" \
             --data-binary "@${WORKDIR}/big_payload.json")"
 
           # --- Test 5: Capture backend container logs for strict privacy audit ---
@@ -188,9 +189,17 @@ jobs:
           workdir = Path("/tmp/e2e-oci-proxy-test")
           origin = os.environ["ALLOWED_ORIGIN"]
 
+          def read_bytes_or_empty(path: Path | str) -> bytes:
+              p = Path(path)
+              return p.read_bytes() if p.exists() else b""
+
           def parse_headers(path: Path) -> dict[str, str]:
               headers: dict[str, str] = {}
               for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                  stripped = line.strip()
+                  if stripped.upper().startswith("HTTP/"):
+                      headers = {}
+                      continue
                   if ":" in line:
                       k, v = line.split(":", 1)
                       headers[k.strip().lower()] = v.strip()
@@ -230,6 +239,7 @@ jobs:
           # Test 4a assertions (OPTIONS)
           assert os.environ["T4_OPT_CODE"] == "200", f"OPTIONS failed: {os.environ['T4_OPT_CODE']}"
           h4_opt = parse_headers(workdir / "t4_opt.hdr")
+          _ = read_bytes_or_empty(workdir / "t4_opt.body")
           assert h4_opt.get("access-control-allow-origin") == origin
           assert len(h4_opt.get("x-request-id", "")) >= 32
           assert h4_opt.get("x-content-type-options") == "nosniff"
@@ -242,12 +252,18 @@ jobs:
           assert etag, "Missing ETag on /api/v1/assumptions"
           assert h4_asm1.get("cache-control") == "public, max-age=300"
           assert os.environ["T4_ASM2_CODE"] == "304"
-          assert (workdir / "t4_asm2.body").read_bytes() == b""
+          assert read_bytes_or_empty(workdir / "t4_asm2.body") == b""
+          h4_asm2 = parse_headers(workdir / "t4_asm2.hdr")
+          assert h4_asm2.get("etag") == etag
+          assert h4_asm2.get("cache-control") == "public, max-age=300"
+          assert len(h4_asm2.get("x-request-id", "")) >= 32
+          assert h4_asm2.get("x-content-type-options") == "nosniff"
+          assert h4_asm2.get("x-frame-options") == "DENY"
 
           # Test 4c assertions (413 PAYLOAD_TOO_LARGE)
           assert os.environ["T4_413_CODE"] == "413", f"Expected 413, got {os.environ['T4_413_CODE']}"
           h4_413 = parse_headers(workdir / "t4_413.hdr")
-          b4_413 = json.loads((workdir / "t4_413.body").read_text(encoding="utf-8"))
+          b4_413 = json.loads(read_bytes_or_empty(workdir / "t4_413.body").decode("utf-8"))
           assert b4_413["error"]["code"] == "PAYLOAD_TOO_LARGE"
           assert b4_413["error"]["request_id"] == h4_413["x-request-id"]
           assert h4_413.get("cache-control") == "no-store"
@@ -271,11 +287,17 @@ jobs:
           leaked = [tok for tok in forbidden_tokens if tok in log_text]
           assert not leaked, f"Privacy violation! Forbidden tokens found in backend logs: {leaked}"
 
-          json_log_lines = [
-              line.strip()
-              for line in log_text.splitlines()
-              if line.strip().startswith("{") and '"event": "http_request"' in line
-          ]
+          json_log_lines: list[str] = []
+          for raw_line in log_text.splitlines():
+              candidate = raw_line.strip()
+              if not candidate.startswith("{"):
+                  continue
+              try:
+                  parsed = json.loads(candidate)
+              except json.JSONDecodeError:
+                  continue
+              if isinstance(parsed, dict) and parsed.get("event") == "http_request":
+                  json_log_lines.append(candidate)
           assert len(json_log_lines) >= 3, f"Expected >= 3 JSON access log lines, got {len(json_log_lines)}"
           sample_logs = "\n".join(json_log_lines[:3])
 
