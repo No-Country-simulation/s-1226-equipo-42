@@ -1,0 +1,313 @@
+name: E2E — Backend Docker + NGINX Proxy (OCI Mirror)
+
+on:
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - "backend/**"
+      - ".github/workflows/backend-e2e-proxy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e-docker-nginx-proxy:
+    name: E2E Docker + NGINX Reverse Proxy (OCI Topology)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate OCI mirror topology in /tmp/e2e-oci-proxy-test
+        env:
+          REPO_WORKSPACE: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/e2e-oci-proxy-test
+          mkdir -p /tmp/e2e-oci-proxy-test
+
+          cat > /tmp/e2e-oci-proxy-test/nginx.conf <<'EOF'
+          server {
+              listen 8080;
+              client_max_body_size 1m;
+
+              location / {
+                  proxy_pass http://backend:8000;
+                  proxy_set_header Host $host;
+                  proxy_set_header X-Real-IP $remote_addr;
+                  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                  proxy_set_header X-Forwarded-Proto $scheme;
+              }
+          }
+          EOF
+
+          cat > /tmp/e2e-oci-proxy-test/docker-compose.yml <<EOF
+          name: e2e-oci-proxy-test
+
+          services:
+            backend:
+              container_name: e2e-backend
+              build:
+                context: "${REPO_WORKSPACE}"
+                dockerfile: backend/Dockerfile
+              environment:
+                TRUSTED_PROXIES: "172.30.0.20"
+                RATE_LIMIT_ENABLED: "true"
+                RATE_LIMIT_PER_MINUTE: "2"
+                CORS_ORIGINS: "http://localhost:5173"
+                DOCS_ENABLED: "true"
+              networks:
+                e2e_oci_net:
+                  ipv4_address: 172.30.0.10
+
+            nginx:
+              container_name: e2e-nginx
+              image: nginx:alpine
+              volumes:
+                - /tmp/e2e-oci-proxy-test/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+              ports:
+                - "127.0.0.1:18080:8080"
+              depends_on:
+                backend:
+                  condition: service_healthy
+              networks:
+                e2e_oci_net:
+                  ipv4_address: 172.30.0.20
+
+          networks:
+            e2e_oci_net:
+              name: e2e_oci_net
+              driver: bridge
+              ipam:
+                config:
+                  - subnet: 172.30.0.0/24
+          EOF
+
+      - name: Start stack and verify native Dockerfile HEALTHCHECK
+        run: |
+          set -euo pipefail
+          docker compose -f /tmp/e2e-oci-proxy-test/docker-compose.yml up -d --build --wait
+          HEALTH_STATUS="$(docker inspect --format='{{.State.Health.Status}}' e2e-backend)"
+          echo "Backend Docker HEALTHCHECK status: ${HEALTH_STATUS}"
+          test "${HEALTH_STATUS}" = "healthy"
+
+      - name: Run 5 real E2E tests (Proxy, Anti-Spoofing, Direct Peer, OPTIONS/ETag/413, Logs Privacy)
+        run: |
+          set -euo pipefail
+          WORKDIR="/tmp/e2e-oci-proxy-test"
+          SENTINEL_PAYLOAD='{"facility_mw": 37.42, "current_utilization_pct": 55, "cooling_type": "air-cooled"}'
+          ALLOWED_ORIGIN="http://localhost:5173"
+
+          # --- Test 1: GET /health through NGINX ---
+          T1_CODE="$(curl -sS -D "${WORKDIR}/t1.hdr" -o "${WORKDIR}/t1.body" -w '%{http_code}' \
+            "http://127.0.0.1:18080/health")"
+
+          # --- Test 2: Anti-spoofing X-Forwarded-For behind trusted NGINX (200, 200, 429) ---
+          T2_CODES=()
+          IDX=0
+          for SPOOF_IP in 1.1.1.1 2.2.2.2 3.3.3.3; do
+            IDX=$((IDX + 1))
+            CODE="$(curl -sS -D "${WORKDIR}/t2_${IDX}.hdr" -o "${WORKDIR}/t2_${IDX}.body" -w '%{http_code}' \
+              -X POST "http://127.0.0.1:18080/api/v1/estimate" \
+              -H "Content-Type: application/json" \
+              -H "Origin: ${ALLOWED_ORIGIN}" \
+              -H "X-Forwarded-For: ${SPOOF_IP}" \
+              -d "${SENTINEL_PAYLOAD}")"
+            T2_CODES+=("${CODE}")
+          done
+
+          # --- Test 3: Direct access from untrusted peer 172.30.0.30 (200, 200, 429) ---
+          T3_CODES=()
+          for SPOOF_IP in 9.9.9.1 9.9.9.2 9.9.9.3; do
+            CODE="$(docker run --rm --network e2e_oci_net --ip 172.30.0.30 curlimages/curl:8.11.1 \
+              -sS -o /dev/null -w '%{http_code}' \
+              -X POST "http://172.30.0.10:8000/api/v1/estimate" \
+              -H "Content-Type: application/json" \
+              -H "X-Forwarded-For: ${SPOOF_IP}" \
+              -d "${SENTINEL_PAYLOAD}")"
+            T3_CODES+=("${CODE}")
+          done
+
+          # --- Test 4a: OPTIONS preflight through NGINX ---
+          T4_OPT_CODE="$(curl -sS -D "${WORKDIR}/t4_opt.hdr" -o "${WORKDIR}/t4_opt.body" -w '%{http_code}' \
+            -X OPTIONS "http://127.0.0.1:18080/api/v1/estimate" \
+            -H "Origin: ${ALLOWED_ORIGIN}" \
+            -H "Access-Control-Request-Method: POST")"
+
+          # --- Test 4b: GET /api/v1/assumptions ETag & 304 Not Modified ---
+          T4_ASM1_CODE="$(curl -sS -D "${WORKDIR}/t4_asm1.hdr" -o "${WORKDIR}/t4_asm1.body" -w '%{http_code}' \
+            "http://127.0.0.1:18080/api/v1/assumptions")"
+          ETAG="$(python3 -c '
+          from pathlib import Path
+          for line in Path("/tmp/e2e-oci-proxy-test/t4_asm1.hdr").read_text(encoding="utf-8").splitlines():
+              if line.lower().startswith("etag:"):
+                  print(line.split(":", 1)[1].strip())
+                  break
+          ')"
+          T4_ASM2_CODE="$(curl -sS -D "${WORKDIR}/t4_asm2.hdr" -o "${WORKDIR}/t4_asm2.body" -w '%{http_code}' \
+            -H "If-None-Match: ${ETAG}" \
+            "http://127.0.0.1:18080/api/v1/assumptions")"
+
+          # --- Test 4c: > 16 KB payload -> 413 PAYLOAD_TOO_LARGE through NGINX ---
+          python3 -c '
+          from pathlib import Path
+          payload = b"{\"facility_mw\":20,\"pad\":\"" + (b"a" * 17000) + b"\"}"
+          Path("/tmp/e2e-oci-proxy-test/big_payload.json").write_bytes(payload)
+          '
+          T4_413_CODE="$(curl -sS -D "${WORKDIR}/t4_413.hdr" -o "${WORKDIR}/t4_413.body" -w '%{http_code}' \
+            -X POST "http://127.0.0.1:18080/api/v1/estimate" \
+            -H "Content-Type: application/json" \
+            -H "Origin: ${ALLOWED_ORIGIN}" \
+            --data-binary "@${WORKDIR}/big_payload.json")"
+
+          # --- Test 5: Capture backend container logs for strict privacy audit ---
+          docker compose -f "${WORKDIR}/docker-compose.yml" logs --no-color --no-log-prefix backend > "${WORKDIR}/backend.log"
+
+          # --- Strict Python assertions + GitHub Step Summary ---
+          T1_CODE="${T1_CODE}" \
+          T2_SEQ="${T2_CODES[*]}" \
+          T3_SEQ="${T3_CODES[*]}" \
+          T4_OPT_CODE="${T4_OPT_CODE}" \
+          T4_ASM1_CODE="${T4_ASM1_CODE}" \
+          T4_ASM2_CODE="${T4_ASM2_CODE}" \
+          T4_413_CODE="${T4_413_CODE}" \
+          ALLOWED_ORIGIN="${ALLOWED_ORIGIN}" \
+          python3 - <<'PYEOF'
+          import json
+          import os
+          import textwrap
+          from pathlib import Path
+
+          workdir = Path("/tmp/e2e-oci-proxy-test")
+          origin = os.environ["ALLOWED_ORIGIN"]
+
+          def parse_headers(path: Path) -> dict[str, str]:
+              headers: dict[str, str] = {}
+              for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                  if ":" in line:
+                      k, v = line.split(":", 1)
+                      headers[k.strip().lower()] = v.strip()
+              return headers
+
+          # Test 1 assertions
+          assert os.environ["T1_CODE"] == "200", f"Expected 200 on /health, got {os.environ['T1_CODE']}"
+          h1 = parse_headers(workdir / "t1.hdr")
+          b1 = json.loads((workdir / "t1.body").read_text(encoding="utf-8"))
+          assert b1["status"] == "ok"
+          assert b1["model_version"]
+          assert b1["dataset_version"]
+          assert b1["dataset_status"]
+          assert len(h1.get("x-request-id", "")) >= 32
+          assert h1.get("x-content-type-options") == "nosniff"
+          assert h1.get("x-frame-options") == "DENY"
+
+          # Test 2 assertions
+          t2_seq = os.environ["T2_SEQ"].split()
+          assert t2_seq == ["200", "200", "429"], f"Unexpected Test 2 sequence: {t2_seq}"
+          for idx in (1, 2, 3):
+              h = parse_headers(workdir / f"t2_{idx}.hdr")
+              assert h.get("cache-control") == "no-store", f"Missing no-store on req {idx}"
+              assert h.get("access-control-allow-origin") == origin, f"Missing CORS on req {idx}"
+              assert len(h.get("x-request-id", "")) >= 32
+              assert h.get("x-content-type-options") == "nosniff"
+              assert h.get("x-frame-options") == "DENY"
+          h2_429 = parse_headers(workdir / "t2_3.hdr")
+          b2_429 = json.loads((workdir / "t2_3.body").read_text(encoding="utf-8"))
+          assert b2_429["error"]["code"] == "RATE_LIMIT_EXCEEDED"
+          assert b2_429["error"]["request_id"] == h2_429["x-request-id"]
+
+          # Test 3 assertions
+          t3_seq = os.environ["T3_SEQ"].split()
+          assert t3_seq == ["200", "200", "429"], f"Unexpected Test 3 sequence: {t3_seq}"
+
+          # Test 4a assertions (OPTIONS)
+          assert os.environ["T4_OPT_CODE"] == "200", f"OPTIONS failed: {os.environ['T4_OPT_CODE']}"
+          h4_opt = parse_headers(workdir / "t4_opt.hdr")
+          assert h4_opt.get("access-control-allow-origin") == origin
+          assert len(h4_opt.get("x-request-id", "")) >= 32
+          assert h4_opt.get("x-content-type-options") == "nosniff"
+          assert h4_opt.get("x-frame-options") == "DENY"
+
+          # Test 4b assertions (ETag / 304)
+          assert os.environ["T4_ASM1_CODE"] == "200"
+          h4_asm1 = parse_headers(workdir / "t4_asm1.hdr")
+          etag = h4_asm1.get("etag", "")
+          assert etag, "Missing ETag on /api/v1/assumptions"
+          assert h4_asm1.get("cache-control") == "public, max-age=300"
+          assert os.environ["T4_ASM2_CODE"] == "304"
+          assert (workdir / "t4_asm2.body").read_bytes() == b""
+
+          # Test 4c assertions (413 PAYLOAD_TOO_LARGE)
+          assert os.environ["T4_413_CODE"] == "413", f"Expected 413, got {os.environ['T4_413_CODE']}"
+          h4_413 = parse_headers(workdir / "t4_413.hdr")
+          b4_413 = json.loads((workdir / "t4_413.body").read_text(encoding="utf-8"))
+          assert b4_413["error"]["code"] == "PAYLOAD_TOO_LARGE"
+          assert b4_413["error"]["request_id"] == h4_413["x-request-id"]
+          assert h4_413.get("cache-control") == "no-store"
+          assert h4_413.get("access-control-allow-origin") == origin
+          assert h4_413.get("x-content-type-options") == "nosniff"
+          assert h4_413.get("x-frame-options") == "DENY"
+
+          # Test 5 assertions (Privacy audit on backend docker logs)
+          log_text = (workdir / "backend.log").read_text(encoding="utf-8", errors="replace")
+          forbidden_tokens = [
+              "37.42",
+              "Traceback",
+              "1.1.1.1",
+              "2.2.2.2",
+              "3.3.3.3",
+              "9.9.9.1",
+              "9.9.9.2",
+              "9.9.9.3",
+              "172.30.0.30",
+          ]
+          leaked = [tok for tok in forbidden_tokens if tok in log_text]
+          assert not leaked, f"Privacy violation! Forbidden tokens found in backend logs: {leaked}"
+
+          json_log_lines = [
+              line.strip()
+              for line in log_text.splitlines()
+              if line.strip().startswith("{") and '"event": "http_request"' in line
+          ]
+          assert len(json_log_lines) >= 3, f"Expected >= 3 JSON access log lines, got {len(json_log_lines)}"
+          sample_logs = "\n".join(json_log_lines[:3])
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          summary = textwrap.dedent(f"""\
+          ## E2E Real Validation — Docker + NGINX Reverse Proxy (OCI Mirror)
+
+          - **Dockerfile `HEALTHCHECK`:** `healthy` (`e2e-backend` on `172.30.0.10`, `TRUSTED_PROXIES=172.30.0.20`)
+          - **Privacy Audit (`docker logs backend`):** `0` occurrences of sentinel `37.42`, `Traceback`, spoofed XFF IPs, or client IPs on `429`.
+
+          | # | Scenario | Endpoint / Network | Expected | Measured |
+          | :-: | :--- | :--- | :--- | :--- |
+          | 1 | Health + defensive headers | `GET /health` via NGINX (`172.30.0.20`) | `200`, `status=ok`, `dataset_status`, headers | `PASS` (`200`, `model={b1['model_version']}`, `dataset={b1['dataset_version']}`, `status={b1['dataset_status']}`) |
+          | 2 | Anti-spoofing XFF behind trusted NGINX | 3x `POST /api/v1/estimate` (`1.1.1.1`, `2.2.2.2`, `3.3.3.3`) | `200, 200, 429` + `no-store` + CORS + `request_id` | `PASS` (`{', '.join(t2_seq)}`, `error.request_id == X-Request-ID`) |
+          | 3 | Direct untrusted peer (`172.30.0.30`) | 3x `POST http://172.30.0.10:8000/api/v1/estimate` (`9.9.9.*`) | `200, 200, 429` (XFF ignored) | `PASS` (`{', '.join(t3_seq)}`) |
+          | 4 | Preflight `OPTIONS`, `ETag`/`304`, `413` >16KB | NGINX `127.0.0.1:18080` | `OPTIONS=200`, `ETag=200/304`, `413 PAYLOAD_TOO_LARGE` | `PASS` (`OPTIONS={os.environ['T4_OPT_CODE']}`, `ETag={etag} -> 304`, `413` + CORS + `no-store`) |
+          | 5 | Container logs privacy audit | `docker compose logs backend` | `0` leaks (`37.42`, `Traceback`, IPs) | `PASS` (`0` leaks across `{len(json_log_lines)}` JSON access entries) |
+
+          ### Sample Sanitized JSON Container Logs
+          ```json
+          """) + sample_logs + "\n```\n"
+          print(summary)
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write(summary + "\n")
+          PYEOF
+
+      - name: Cleanup OCI test stack and temporary directory
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -f /tmp/e2e-oci-proxy-test/docker-compose.yml ]; then
+            docker compose -f /tmp/e2e-oci-proxy-test/docker-compose.yml down -v --remove-orphans || true
+          fi
+          rm -rf /tmp/e2e-oci-proxy-test
