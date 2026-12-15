@@ -91,6 +91,11 @@ function App() {
   const sliderUtil = Number.isFinite(parsedUtil)
     ? Math.max(0, Math.min(100, parsedUtil))
     : 0;
+  const parsedFacility = Number(facility);
+  const facilityInvalid =
+    !facility.trim() || !Number.isFinite(parsedFacility) || parsedFacility <= 0 || parsedFacility > MAX_FACILITY_MW;
+  const utilizationInvalid =
+    !utilization.trim() || !Number.isFinite(parsedUtil) || parsedUtil < 0 || parsedUtil > 100;
 
   const isBusyVisible = isInitialLoading || showRefreshingIndicator;
   const latticeState: LatticeState = isBusyVisible
@@ -111,6 +116,9 @@ function App() {
       className="relative flex min-h-screen flex-col"
       style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
     >
+      <a href="#inputs-title" className="marcus-skip-link">
+        Ir a los parámetros
+      </a>
       {/* CAD technical cursor backdrop governed 100% by styles/tokens.css (optional via enabled prop) */}
       <CadCursorGrid enabled gridStyle="lines" />
 
@@ -119,7 +127,7 @@ function App() {
           No export buttons (PDF/CSV) per strict MVP scope.
           ==================================================================== */}
       <header
-        className="sticky top-0 z-20 border-b backdrop-blur-md"
+        className="marcus-header sticky top-0 z-20 border-b backdrop-blur-md"
         style={{
           borderColor: 'var(--border-subtle)',
           backgroundColor: 'var(--bg-header)',
@@ -143,7 +151,7 @@ function App() {
                   Stranded Capacity Calculator
                 </h1>
                 <p className="text-[11px] text-[var(--text-muted)]">
-                  Data Center Infrastructure &amp; Financial Intelligence
+                  Infraestructura y análisis financiero de centros de datos
                 </p>
               </div>
             </div>
@@ -225,7 +233,7 @@ function App() {
                   color: 'var(--accent-warning)',
                 }}
               >
-                API desconectada
+                Estado de la API no disponible
               </span>
             )}
 
@@ -242,6 +250,7 @@ function App() {
                 theme === 'dark' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'
               }
               title={theme === 'dark' ? 'Modo claro' : 'Modo oscuro'}
+              aria-pressed={theme === 'light'}
             >
               {theme === 'dark' ? (
                 <Sun className="h-4 w-4" aria-hidden="true" />
@@ -260,10 +269,10 @@ function App() {
             ================================================================== */}
         <aside
           aria-labelledby="inputs-title"
-          className="ns-card h-fit p-5 lg:sticky lg:top-20 lg:col-span-3"
+          className="marcus-panel ns-card h-fit p-5 lg:sticky lg:top-20 lg:col-span-3"
           style={{ backgroundColor: 'var(--bg-sidebar)' }}
         >
-          <h2 id="inputs-title" className="text-base font-semibold text-[var(--text-primary)]">
+          <h2 id="inputs-title" tabIndex={-1} className="text-base font-semibold text-[var(--text-primary)]">
             Parámetros del Data Center
           </h2>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
@@ -279,6 +288,7 @@ function App() {
                   key={preset}
                   type="button"
                   onClick={() => setFacility(String(preset))}
+                  aria-pressed={isSelected}
                   className="rounded-lg border px-2 py-1.5 text-xs font-semibold tabular-nums transition"
                   style={
                     isSelected
@@ -312,13 +322,14 @@ function App() {
               <input
                 id="facility"
                 type="number"
-                min="0.01"
+                min="0"
                 max={MAX_FACILITY_MW}
                 step="any"
                 required
                 value={facility}
                 onChange={(e) => setFacility(e.target.value)}
                 aria-describedby="facility-help"
+                aria-invalid={facilityInvalid}
                 className="ns-input w-full px-3 py-2 text-sm font-medium tabular-nums"
               />
               <p id="facility-help" className="mt-1.5 text-[11px] text-[var(--text-muted)]">
@@ -372,6 +383,7 @@ function App() {
                   value={utilization}
                   onChange={(e) => setUtilization(e.target.value)}
                   aria-describedby="util-help"
+                  aria-invalid={utilizationInvalid}
                   className="ns-input w-20 shrink-0 px-2.5 py-1.5 text-center text-xs font-semibold tabular-nums"
                 />
               </div>
@@ -386,28 +398,23 @@ function App() {
 
             {/* Input 3: Cooling Type segmented control */}
             <div>
-              <span className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
-                Tipo de refrigeración
-              </span>
+              <fieldset>
+                <legend className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                  Tipo de refrigeración
+                </legend>
               <div
                 className="grid grid-cols-3 gap-1 rounded-lg border p-1"
                 style={{
                   borderColor: 'var(--border-subtle)',
                   backgroundColor: 'var(--surface-subtle)',
                 }}
-                role="radiogroup"
-                aria-label="Tipo de refrigeración"
               >
                 {COOLING_OPTIONS.map((option) => {
                   const selected = coolingType === option;
                   return (
-                    <button
+                    <label
                       key={option}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      onClick={() => setCoolingType(option)}
-                      className="rounded-md px-2 py-1.5 text-xs font-medium transition"
+                      className="marcus-radio rounded-md px-2 py-1.5 text-center text-xs font-medium transition"
                       style={
                         selected
                           ? {
@@ -421,11 +428,20 @@ function App() {
                             }
                       }
                     >
+                      <input
+                        className="sr-only"
+                        type="radio"
+                        name="cooling"
+                        value={option}
+                        checked={selected}
+                        onChange={() => setCoolingType(option)}
+                      />
                       {COOLING_LABELS[option]}
-                    </button>
+                    </label>
                   );
                 })}
               </div>
+              </fieldset>
             </div>
 
             <button
@@ -686,7 +702,7 @@ function App() {
       >
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2">
           <span>
-            Equipo 42 · No Country · ISO/IEC 25010 Compliance | Modelo v
+            Equipo 42 · No Country · Modelo v
             {data?.model_version || health?.model_version || '0.1.0'}
           </span>
           <span>

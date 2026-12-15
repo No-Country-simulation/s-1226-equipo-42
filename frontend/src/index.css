@@ -12,3 +12,42 @@ body {
 .responsive-content {
   overflow-wrap: anywhere;
 }
+
+/* Shell controls remain separate from the result visualization styles. */
+.marcus-skip-link {
+  position: fixed;
+  z-index: 100;
+  top: .5rem;
+  left: .5rem;
+  transform: translateY(-180%);
+  padding: .7rem 1rem;
+  border: 2px solid var(--border-focus);
+  border-radius: var(--radius-sm);
+  background: var(--surface-primary);
+  color: var(--text-primary);
+}
+
+.marcus-skip-link:focus { transform: translateY(0); }
+.marcus-header { box-shadow: 0 8px 28px -24px rgba(0, 0, 0, .6); }
+.marcus-panel { border-top: 2px solid var(--accent-recovery-strong); }
+.marcus-panel fieldset { min-width: 0; }
+.marcus-radio { cursor: pointer; }
+.marcus-radio:focus-within,
+.marcus-header button:focus-visible,
+.marcus-panel button:focus-visible,
+.marcus-panel input:focus-visible,
+#inputs-title:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 3px;
+}
+.marcus-panel input[aria-invalid="true"] { border-color: var(--accent-loss); }
+
+@media (max-width: 639px) {
+  .marcus-header nav { order: 3; width: 100%; }
+  .marcus-header nav button { flex: 1; padding-inline: .45rem; }
+  .marcus-panel { padding: 1rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marcus-header *, .marcus-panel * { transition-duration: 0.01ms !important; }
+}
