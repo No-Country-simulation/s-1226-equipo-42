@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend.api.config import ApiSettings, IPNetwork, load_settings
 from backend.api.middleware import (
@@ -265,6 +266,35 @@ def create_app(
                     "details": [],
                 }
             },
+        )
+
+    @application.exception_handler(StarletteHTTPException)
+    async def http_exception_handler(
+        request: Request, exc: StarletteHTTPException
+    ) -> JSONResponse:
+        # Uniform error envelope for framework-level errors (404 on "/", unknown
+        # routes, disabled /docs, wrong method) instead of FastAPI's {"detail": ...}.
+        code_by_status = {
+            status.HTTP_404_NOT_FOUND: ("NOT_FOUND", "Resource not found."),
+            status.HTTP_405_METHOD_NOT_ALLOWED: (
+                "METHOD_NOT_ALLOWED",
+                "Method not allowed for this resource.",
+            ),
+        }
+        code, message = code_by_status.get(
+            exc.status_code, (f"HTTP_{exc.status_code}", "Request could not be completed.")
+        )
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "error": {
+                    "code": code,
+                    "message": message,
+                    "request_id": _get_request_id(request),
+                    "details": [],
+                }
+            },
+            headers=getattr(exc, "headers", None),
         )
 
     @application.get("/health", response_model=HealthResponse, tags=["health"])
