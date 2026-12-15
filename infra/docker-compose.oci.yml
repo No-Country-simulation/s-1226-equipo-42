@@ -1,0 +1,51 @@
+# OCI reference topology: FastAPI container (private network) + NGINX reverse proxy.
+#
+# Setup (from the repo root):
+#   cp infra/env.production.example infra/.env.production   # edit CORS_ORIGINS and values for your host
+#   docker compose -f infra/docker-compose.oci.yml up -d --build --wait
+#
+# All runtime variables are loaded from infra/.env.production (git-ignored); nothing
+# is hardcoded here. See docs/DEPLOYMENT.md for TLS termination, verification and updates.
+#
+# Ports / routes:
+#   - Public: NGINX :80 (terminate TLS on :443 at NGINX/Caddy/OCI LB) -> /health, /api/v1/*
+#   - Internal only: backend :8000 (not published on the host)
+#   - TRUSTED_PROXIES in infra/.env.production must match the NGINX container IP (172.30.0.20).
+
+name: stranded-capacity-oci
+
+services:
+  backend:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    container_name: stranded-capacity-backend
+    env_file:
+      - .env.production
+    restart: unless-stopped
+    networks:
+      oci_net:
+        ipv4_address: 172.30.0.10
+
+  nginx:
+    image: nginx:alpine
+    container_name: stranded-capacity-nginx
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      oci_net:
+        ipv4_address: 172.30.0.20
+
+networks:
+  oci_net:
+    name: stranded_capacity_oci_net
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24

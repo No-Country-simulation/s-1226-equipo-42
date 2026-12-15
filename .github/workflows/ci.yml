@@ -2,9 +2,10 @@ name: CI — Backend & Benchmarks Quality Gate
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main]
   pull_request:
     branches: [main, dev]
+  workflow_call:
 
 jobs:
   backend-tests:
