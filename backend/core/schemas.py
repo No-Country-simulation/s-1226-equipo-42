@@ -5,14 +5,17 @@ from __future__ import annotations
 import math
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from backend.core.constants import ENGINE_CONSTANTS
+
+DATASET_VERSION_PATTERN = r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$"
 
 CoolingType = Literal["air-cooled", "liquid-cooled", "hybrid"]
 AssumptionCoolingType = Literal["air-cooled", "liquid-cooled", "hybrid", "all"]
 ConfidenceLevel = Literal["preliminary", "low", "medium", "high"]
 DatasetStatus = Literal["preliminary_seed", "audited"]
+SourceType = Literal["external_source", "team_assumption", "mixed"]
 
 COMMON_ASSUMPTION_VARIABLES: tuple[str, ...] = (
     "electricity_cost_kwh",
@@ -45,16 +48,25 @@ class DatasetMetadata(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    dataset_version: str = Field(..., min_length=1)
+    dataset_version: str = Field(..., min_length=1, pattern=DATASET_VERSION_PATTERN)
     model_version: str = Field(..., min_length=1)
     status: DatasetStatus
     last_updated: str = Field(..., min_length=4)
     maintainer: str = Field(..., min_length=1)
     notes: str = Field(default="")
+    reference_region: str | None = Field(
+        default=None,
+        min_length=1,
+        validation_alias=AliasChoices("reference_region", "region"),
+    )
+    methodology_notes: str | None = Field(default=None, min_length=1)
+    global_limitations: str | None = Field(default=None, min_length=1)
+    reference_year: int | None = Field(default=None, ge=2000, le=2100)
+    base_currency: str | None = Field(default=None, min_length=3, max_length=10)
 
 
 class AssumptionItem(BaseModel):
-    """Immutable auditable benchmark assumption following RF8 specification."""
+    """Immutable auditable benchmark assumption following RF8 and PR #3 transparency contract."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -68,10 +80,21 @@ class AssumptionItem(BaseModel):
     source: str = Field(..., min_length=1)
     year: int = Field(..., ge=2000, le=2100)
     geography: str = Field(..., min_length=1)
+    region: str | None = Field(default=None, min_length=1)
     confidence: ConfidenceLevel
     status: DatasetStatus
     justification: str = Field(..., min_length=1)
     limitations: str = Field(..., min_length=1)
+    source_type: SourceType | None = Field(default=None)
+    reference_period: str | None = Field(default=None, min_length=1)
+    source_year: int | None = Field(default=None, ge=2000, le=2100)
+
+    @field_validator("limitations")
+    @classmethod
+    def ensure_non_blank_limitations(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Assumption limitations must be a non-empty string.")
+        return value
 
     @model_validator(mode="after")
     def validate_bounds_and_semantics(self) -> AssumptionItem:

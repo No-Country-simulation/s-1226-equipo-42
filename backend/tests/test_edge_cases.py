@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+import json
 import math
 
 import pytest
@@ -17,7 +19,7 @@ from backend.core.finance import (
     require_finite,
 )
 from backend.core.loader import JsonBenchmarkLoader, default_benchmarks_path
-from backend.core.schemas import CoolingType, EstimateInput, RangeValue
+from backend.core.schemas import BenchmarkDataset, CoolingType, EstimateInput, RangeValue
 
 DATASET = JsonBenchmarkLoader(default_benchmarks_path()).load()
 
@@ -88,7 +90,8 @@ def test_utilization_above_benchmark_95_pct_air_cooled() -> None:
     # Unused capacity is 5%, so stranded_capacity_pct cannot exceed 5%
     assert res.outputs.stranded_capacity_pct.high <= 5.0
     assert res.outputs.stranded_capacity_mw.high <= 2.5
-    assert res.kpis.utilization_vs_benchmark_pct.gap_pct == 17.0
+    air_bench = DATASET.get_by_variable("utilization_benchmark_air").central
+    assert res.kpis.utilization_vs_benchmark_pct.gap_pct == round(95.0 - air_bench, 2)
 
 
 def test_out_of_reference_mw_triggers_non_blocking_warnings() -> None:
@@ -138,23 +141,95 @@ def test_assumptions_used_filters_strictly_by_cooling_type(
     assert res.assumptions_used == expected_ids
 
 
-def test_cooling_types_reflect_distinct_benchmarks() -> None:
+@pytest.mark.parametrize("utilization_pct", [35.0, 55.0])
+def test_cooling_physical_and_economic_invariants_dec04_compatible(
+    utilization_pct: float,
+) -> None:
+    """DEC-04 compatible physical & economic invariants on the active dataset.
+
+    1. Strict PUE ordering: pue_air > pue_hybrid > pue_liquid >= 1.0.
+    2. Non-strict utilization benchmark monotonicity: air <= hybrid <= liquid
+       (supports both differentiated 0.1.0-seed and uniform 72.5% DEC-04 benchmarks).
+    3. Economic output invariant: unit cost per stranded MW strictly follows
+       air > hybrid > liquid; and when utilization benchmarks are uniform (DEC-04),
+       total annual_financial_loss_usd.central strictly follows air > hybrid > liquid.
+    """
+    pue_air = DATASET.get_by_variable("pue_air_cooled")
+    pue_hybrid = DATASET.get_by_variable("pue_hybrid")
+    pue_liquid = DATASET.get_by_variable("pue_liquid_cooled")
+    assert pue_air.central > pue_hybrid.central > pue_liquid.central >= 1.0
+
+    bench_air = DATASET.get_by_variable("utilization_benchmark_air")
+    bench_hybrid = DATASET.get_by_variable("utilization_benchmark_hybrid")
+    bench_liquid = DATASET.get_by_variable("utilization_benchmark_liquid")
+    assert bench_air.central <= bench_hybrid.central <= bench_liquid.central
+
     results = {
         cooling: run_full_estimate(
-            EstimateInput(facility_mw=20.0, current_utilization_pct=60.0, cooling_type=cooling),
+            EstimateInput(
+                facility_mw=20.0,
+                current_utilization_pct=utilization_pct,
+                cooling_type=cooling,
+            ),
             DATASET,
         )
         for cooling in ("air-cooled", "liquid-cooled", "hybrid")
     }
 
-    air_bench = results["air-cooled"].kpis.utilization_vs_benchmark_pct.benchmark_central
-    hybrid_bench = results["hybrid"].kpis.utilization_vs_benchmark_pct.benchmark_central
-    liquid_bench = results["liquid-cooled"].kpis.utilization_vs_benchmark_pct.benchmark_central
+    assert (
+        results["air-cooled"].kpis.usd_per_mw_lost.central
+        > results["hybrid"].kpis.usd_per_mw_lost.central
+        > results["liquid-cooled"].kpis.usd_per_mw_lost.central
+    )
 
-    assert air_bench < hybrid_bench < liquid_bench
-    air_unit = results["air-cooled"].kpis.usd_per_mw_lost.central
-    liquid_unit = results["liquid-cooled"].kpis.usd_per_mw_lost.central
-    assert air_unit > liquid_unit
+    if bench_air.central == bench_hybrid.central == bench_liquid.central:
+        assert (
+            results["air-cooled"].outputs.annual_financial_loss_usd.central
+            > results["hybrid"].outputs.annual_financial_loss_usd.central
+            > results["liquid-cooled"].outputs.annual_financial_loss_usd.central
+        )
+
+
+@pytest.mark.parametrize("utilization_pct", [35.0, 55.0])
+def test_dec04_uniform_benchmark_enforces_strict_annual_loss_ordering(
+    utilization_pct: float,
+) -> None:
+    """Under DEC-04 (uniform 72.5% utilization), annual loss obeys air > hybrid > liquid."""
+    raw = copy.deepcopy(json.loads(default_benchmarks_path().read_text(encoding="utf-8")))
+    raw["metadata"]["dataset_version"] = "0.2.0-dec04-test"
+    for item in raw["assumptions"]:
+        if item["variable"] == "pue_air_cooled":
+            item["low"], item["central"], item["high"] = 1.38, 1.54, 1.91
+        elif item["variable"] == "pue_hybrid":
+            item["low"], item["central"], item["high"] = 1.18, 1.34, 1.54
+        elif item["variable"] == "pue_liquid_cooled":
+            item["low"], item["central"], item["high"] = 1.10, 1.14, 1.18
+        elif item["variable"].startswith("utilization_benchmark_"):
+            item["low"], item["central"], item["high"] = 65.0, 72.5, 80.0
+
+    dec04_dataset = BenchmarkDataset.model_validate(raw)
+    results = {
+        cooling: run_full_estimate(
+            EstimateInput(
+                facility_mw=20.0,
+                current_utilization_pct=utilization_pct,
+                cooling_type=cooling,
+            ),
+            dec04_dataset,
+        )
+        for cooling in ("air-cooled", "hybrid", "liquid-cooled")
+    }
+
+    assert (
+        results["air-cooled"].outputs.annual_financial_loss_usd.central
+        > results["hybrid"].outputs.annual_financial_loss_usd.central
+        > results["liquid-cooled"].outputs.annual_financial_loss_usd.central
+    )
+    assert (
+        results["air-cooled"].kpis.usd_per_mw_lost.central
+        > results["hybrid"].kpis.usd_per_mw_lost.central
+        > results["liquid-cooled"].kpis.usd_per_mw_lost.central
+    )
 
 
 def test_finance_high_only_recoverable_branch_and_zero_scalar() -> None:

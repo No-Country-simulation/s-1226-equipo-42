@@ -95,7 +95,7 @@ def extract_client_ip(
 def compute_dataset_etag(dataset: BenchmarkDataset) -> str:
     """Compute a deterministic strong ETag from the immutable loaded benchmark catalog."""
     canonical = json.dumps(
-        dataset.model_dump(),
+        dataset.model_dump(exclude_none=True),
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=True,

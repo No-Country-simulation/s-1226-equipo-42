@@ -58,6 +58,7 @@ def build_v1_router(limiter: Limiter, rate_limit_rule: str) -> APIRouter:
     @router.get(
         "/assumptions",
         response_model=BenchmarkDataset,
+        response_model_exclude_none=True,
         summary="List auditable benchmark assumptions (RF8) with ETag caching",
     )
     async def assumptions(request: Request) -> Response:
@@ -69,7 +70,7 @@ def build_v1_router(limiter: Limiter, rate_limit_rule: str) -> APIRouter:
         }
         if _etag_matches(request.headers.get("if-none-match"), etag):
             return Response(status_code=304, headers=cache_headers)
-        return JSONResponse(content=dataset.model_dump(), headers=cache_headers)
+        return JSONResponse(content=dataset.model_dump(exclude_none=True), headers=cache_headers)
 
     @router.post(
         "/estimate",
