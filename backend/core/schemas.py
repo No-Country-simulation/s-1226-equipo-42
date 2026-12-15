@@ -84,10 +84,17 @@ class AssumptionItem(BaseModel):
     confidence: ConfidenceLevel
     status: DatasetStatus
     justification: str = Field(..., min_length=1)
-    limitations: str | None = Field(default=None, min_length=1)
+    limitations: str = Field(..., min_length=1)
     source_type: SourceType | None = Field(default=None)
     reference_period: str | None = Field(default=None, min_length=1)
     source_year: int | None = Field(default=None, ge=2000, le=2100)
+
+    @field_validator("limitations")
+    @classmethod
+    def ensure_non_blank_limitations(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Assumption limitations must be a non-empty string.")
+        return value
 
     @model_validator(mode="after")
     def validate_bounds_and_semantics(self) -> AssumptionItem:

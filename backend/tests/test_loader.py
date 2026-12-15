@@ -240,3 +240,21 @@ def test_reject_invalid_pr3_metadata_values(
 
     with pytest.raises(BenchmarkLoadError, match="validation failed"):
         JsonBenchmarkLoader(bad_file).load()
+
+
+@pytest.mark.parametrize("bad_limitations", ["__DELETE__", None, "", "   "])
+def test_reject_missing_or_blank_limitations(
+    tmp_path: Path,
+    bad_limitations: str | None,
+) -> None:
+    data = copy.deepcopy(_read_seed_raw())
+    if bad_limitations == "__DELETE__":
+        del data["assumptions"][0]["limitations"]
+    else:
+        data["assumptions"][0]["limitations"] = bad_limitations
+
+    bad_file = tmp_path / "bad_limitations.json"
+    bad_file.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(BenchmarkLoadError, match="validation failed"):
+        JsonBenchmarkLoader(bad_file).load()
