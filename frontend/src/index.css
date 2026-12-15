@@ -1,4 +1,12 @@
 @import "tailwindcss";
+@import "./styles/tokens.css";
+
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+}
 
 /* Dynamic labels, sources and numeric values must be able to wrap in grid items. */
 .responsive-content {
