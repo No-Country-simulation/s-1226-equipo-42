@@ -107,6 +107,8 @@ Si cambia `data/benchmarks.json` o el `Dockerfile`, el rebuild incorpora el nuev
 
 ## 4. Opción B — systemd + Caddy (VM actual)
 
+> **Entorno:** esta opción corresponde a la **VM de staging/pruebas** (rama `dev`), no a la producción real. Se eligió **systemd + Caddy sin Docker** para **ahorrar recursos** (CPU, RAM y disco) en la VPS/VM. Producción puede usar la opción Docker/OCI o una VM separada.
+
 Topología real de la VM: **Caddy vía snap** (TLS automático en `:80/:443`) → `reverse_proxy 127.0.0.1:8000` → **Uvicorn** como servicio `fastapi.service` (1 worker, sin `--reload`). El repo se clona en `~/s-1226-equipo-42`.
 
 > Ubuntu 20.04 trae Python 3.8, que no soporta las versiones de `numpy`/`pydantic` de `backend/requirements.txt`. No hace falta actualizar el sistema ni usar PPAs: `uv venv --python 3.12` descarga un Python 3.12 precompilado sin tocar el Python del sistema.
@@ -252,6 +254,48 @@ sudo systemctl restart fastapi
 curl -fsS http://127.0.0.1:8000/health
 ```
 
+### 4.6 Despliegue automático (GitHub Actions) Dev
+
+El despliegue de staging vive en `.github/workflows/deploy-dev.yml`, separado de la CI. `ci.yml` queda solo para tests/build (y se reutiliza con `workflow_call`); `deploy-dev.yml` corre en push a `dev`, ejecuta primero la CI y, solo si pasa, entra por SSH a la VM y ejecuta `./infra/deploy-vm.sh dev`.
+
+`main` no se despliega desde este workflow: sigue usando la CI normal y la VM de `dev` no se toca.
+
+Se activa solo si existe la variable de repositorio `ENABLE_AUTO_DEPLOY=true` (Settings → Secrets and variables → Actions → **Variables**). Es opt-in para no romper la CI antes de configurar las credenciales.
+
+**Configuración única:**
+
+1. Crear una clave SSH exclusiva para Actions (en tu PC):
+   ```bash
+   ssh-keygen -t ed25519 -C "github-actions-deploy" -f ~/.ssh/gh_deploy -N ""
+   ```
+2. Autorizar la clave pública en la VM:
+   ```bash
+   ssh-copy-id -i ~/.ssh/gh_deploy.pub ubuntu@<IP-VM>
+   # o pegar el contenido de ~/.ssh/gh_deploy.pub en ~/.ssh/authorized_keys
+   ```
+3. Cargar secretos en GitHub (Settings → Secrets and variables → Actions → **Secrets**):
+   - `VM_HOST`: IP o dominio de la VM.
+   - `VM_USER`: `ubuntu`.
+   - `VM_SSH_KEY`: contenido completo de `~/.ssh/gh_deploy` (clave privada, incluye `BEGIN`/`END`).
+   - `VM_PORT` (opcional): solo si SSH no usa el puerto 22.
+4. Dar permiso acotado a `ubuntu` para reiniciar el servicio sin contraseña (SSH no interactivo):
+   ```bash
+   sudo visudo -f /etc/sudoers.d/fastapi-deploy
+   ```
+   ```sudoers
+   ubuntu ALL=(ALL) NOPASSWD: /usr/bin/systemctl restart fastapi, /usr/bin/journalctl -u fastapi *
+   ```
+   Verificar las rutas con `command -v systemctl journalctl` y ajustarlas si difieren.
+5. Probar el SSH sin contraseña:
+   ```bash
+   ssh -i ~/.ssh/gh_deploy ubuntu@<IP-VM> "sudo systemctl restart fastapi && echo OK"
+   ```
+6. Crear la variable `ENABLE_AUTO_DEPLOY=true` y mergear el PR a `dev`.
+
+A partir de ahí: push a `dev` → tests/build → deploy → verificación de `/health`. El script se puede seguir usando a mano; si no hay commits nuevos, no reinicia nada.
+
+> **Producción (`main`):** no se auto-despliega a propósito. `main` todavía tiene el dataset `0.2.0-candidates` desalineado con los tests (`0.1.0-seed`) y la CI está roja; además, la VM actual es el entorno de pruebas. Para producción, usar otro job/entorno con aprobación manual (`environment: production`) o una VM/runner separado. No apuntar `main` a la misma VM de `dev`.
+
 ---
 
 ## 5. Frontend (Vite/React)
@@ -273,57 +317,7 @@ curl -fsS http://127.0.0.1:8000/health
 
 ---
 
-## 6. Verificación y evidencia (Trello / PR)
-
-Con el backend arriba (local o dominio público):
-```bash
-# 1) Health
-curl -i https://<tu-backend>/health
-curl -i https://<tu-backend>/api/v1/health
-
-# 2) ETag / 304
-ETAG=$(curl -sS -D - -o /dev/null https://<tu-backend>/api/v1/assumptions \
-  | awk -F': ' 'tolower($1)=="etag"{print $2}' | tr -d '\r')
-curl -sS -o /dev/null -w "If-None-Match -> HTTP %{http_code}\n" \
-  -H "If-None-Match: $ETAG" https://<tu-backend>/api/v1/assumptions
-
-# 3) Estimate 200 y 422
-curl -sS -o /dev/null -w "valido -> HTTP %{http_code}\n" -X POST https://<tu-backend>/api/v1/estimate \
-  -H 'Content-Type: application/json' \
-  -d '{"facility_mw":20,"current_utilization_pct":35,"cooling_type":"air-cooled"}'
-curl -sS -o /dev/null -w "facility_mw=1500000 -> HTTP %{http_code}\n" -X POST https://<tu-backend>/api/v1/estimate \
-  -H 'Content-Type: application/json' \
-  -d '{"facility_mw":1500000,"current_utilization_pct":55,"cooling_type":"air-cooled"}'
-
-# 4) CORS preflight
-curl -i -X OPTIONS https://<tu-backend>/api/v1/estimate \
-  -H 'Origin: https://<tu-frontend>' -H 'Access-Control-Request-Method: POST'
-```
-Resultados esperados: `health` 200 con `"dataset_version":"0.1.0-seed"` (en `dev`) y `assumptions_loaded: 10`; `assumptions` 200 con ETag y luego 304; estimate 200/422 con `request_id` igual a `X-Request-ID`; `OPTIONS` 200 con `Access-Control-Allow-Origin: https://<tu-frontend>`; `/docs` 404 con `DOCS_ENABLED=false`; logs de FastAPI sin payloads ni IPs.
-
-Comando completo para generar un archivo Markdown listo para pegar en la tarjeta de Trello:
-```bash
-{
-  echo "## Evidencia deploy OCI — $(date -u +%FT%TZ)"
-  echo "- Commit: $(git -C ~/s-1226-equipo-42 rev-parse --short HEAD) ($(git -C ~/s-1226-equipo-42 branch --show-current))"
-  echo "- Backend: https://<tu-backend>"
-  echo; echo '### GET /health'; curl -sS -i https://<tu-backend>/health
-  echo; echo '### ETag / 304'
-  ETAG=$(curl -sS -D - -o /dev/null https://<tu-backend>/api/v1/assumptions | awk -F': ' 'tolower($1)=="etag"{print $2}' | tr -d '\r')
-  echo "ETag: $ETAG"
-  curl -sS -o /dev/null -w "If-None-Match -> HTTP %{http_code}\n" -H "If-None-Match: $ETAG" https://<tu-backend>/api/v1/assumptions
-  echo; echo '### Estimate 200 / 422'
-  curl -sS -o /dev/null -w "valido -> HTTP %{http_code}\n" -X POST https://<tu-backend>/api/v1/estimate -H 'Content-Type: application/json' -d '{"facility_mw":20,"current_utilization_pct":35,"cooling_type":"air-cooled"}'
-  curl -sS -o /dev/null -w "facility_mw=1500000 -> HTTP %{http_code}\n" -X POST https://<tu-backend>/api/v1/estimate -H 'Content-Type: application/json' -d '{"facility_mw":1500000,"current_utilization_pct":55,"cooling_type":"air-cooled"}'
-  echo; echo '### OPTIONS CORS'
-  curl -sS -i -X OPTIONS https://<tu-backend>/api/v1/estimate -H 'Origin: https://<tu-frontend>' -H 'Access-Control-Request-Method: POST' | sed -n '1,15p'
-  echo; echo '### Logs backend'; sudo journalctl -u fastapi -n 15 --no-pager
-} | tee ~/evidencia-deploy-$(date +%F).md
-```
-
----
-
-## 7. Problemas comunes
+## 6. Problemas comunes
 
 | Síntoma | Causa probable | Solución |
 | :--- | :--- | :--- |
@@ -342,7 +336,7 @@ Comando completo para generar un archivo Markdown listo para pegar en la tarjeta
 
 ---
 
-## 8. Checklist de seguridad
+## 7. Checklist de seguridad
 
 - [ ] Backend solo accesible vía proxy (`127.0.0.1:8000` o red privada Docker; nunca `0.0.0.0:8000` público).
 - [ ] TLS/HTTPS activo en `:443`; puertos públicos solo `80/443`.

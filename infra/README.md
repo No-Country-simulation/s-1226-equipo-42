@@ -20,10 +20,12 @@ cp infra/env.production.example infra/.env.production
 docker compose -f infra/docker-compose.oci.yml up -d --build --wait
 ```
 
-**VM systemd + Caddy** (desde la raíz del repo):
+**VM staging (systemd + Caddy, sin Docker para ahorrar recursos)** (desde la raíz del repo):
 ```bash
 ./infra/deploy-vm.sh
 PUBLIC_URL=https://<tu-dominio-backend> ./infra/deploy-vm.sh
 ```
 
 > `infra/.env.production` está ignorado por git; nunca commitear el archivo real.
+
+El **despliegue automático** (push a `dev` → tests → SSH → VM) se configura una sola vez siguiendo [`docs/DEPLOYMENT.md` §4.6](../docs/DEPLOYMENT.md#46-despliegue-automático-github-actions).
