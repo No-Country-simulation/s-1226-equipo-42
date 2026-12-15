@@ -3,6 +3,27 @@ name: Deploy dev (staging)
 on:
   push:
     branches: [dev]
+    # The VM runs only the backend (systemd + Caddy); the frontend deploys
+    # separately on Render. Deploy only when a file that the running service
+    # actually reads changes, so docs/frontend pushes don't restart fastapi.
+    # Path filters cannot be negated (no "!backend/**.md"), so we enumerate
+    # exactly what the running service needs instead of the whole folder:
+    #   backend/**.py      -> the code uvicorn imports
+    #   backend/requirements.txt / pyproject.toml -> dependency changes
+    #   data/benchmarks.json -> loaded once at startup
+    #   infra/deploy-vm.sh   -> the deploy script itself
+    # Deliberately excluded: *.md anywhere, docs/, frontend/, research/,
+    # backend/Dockerfile (the VM runs systemd, not Docker), infra/nginx,
+    # infra/docker-compose.oci.yml.
+    # If a non-.py asset is ever loaded at runtime, add its path here or run
+    # the workflow manually via workflow_dispatch.
+    paths:
+      - "backend/**.py"
+      - "backend/requirements.txt"
+      - "backend/pyproject.toml"
+      - "data/benchmarks.json"
+      - "infra/deploy-vm.sh"
+      - ".github/workflows/deploy-dev.yml"
   workflow_dispatch:
 
 # Serializa los deploys de dev; no cancela uno en curso.
