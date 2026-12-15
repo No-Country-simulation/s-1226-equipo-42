@@ -10,16 +10,17 @@ Calculadora web pública y motor cuantitativo auditable para estimar la **strand
 
 ```text
 .
-├── .github/workflows/ci.yml      # Gate CI: valida benchmarks.json, pytest >= 80% core, build frontend
+├── .github/workflows/            # CI (tests/build) + auto-deploy de dev a staging
 ├── data/                         # Benchmarks públicos desacoplados (DA-03) — Cami
 ├── research/                     # Notebooks exploratorios y validación de orden de magnitud — Cami
 ├── backend/
 │   ├── core/                     # Motor cuantitativo determinístico, finanzas y sensibilidad OAT — Maxi
-│   ├── api/                      # FastAPI stateless, SlowAPI (60/min), logging privacy-safe — Caleb
+│   ├── api/                      # FastAPI stateless, SlowAPI (120/min), logging privacy-safe — Caleb
 │   ├── tests/                    # Pytest + Hypothesis (invariantes EC-01) + contrato API (EC-02)
 │   └── Dockerfile                # Build multi-stage non-root listo para Cloud Run / Render / Railway / OCI
 ├── frontend/                     # React + Vite + TypeScript + Tailwind + Recharts (Vercel) — Marcus & Maxi
-└── docs/                         # Contrato API (RF10), ADRs (DA-01..DA-05), Supuestos (RF8), Contributing
+├── infra/                        # Deploy: compose OCI, NGINX, env de producción y deploy-vm.sh
+└── docs/                         # Contrato API (RF10), ADRs (DA-01..DA-05), Supuestos (RF8), Despliegue, Contributing
 ```
 
 ---
@@ -28,11 +29,17 @@ Calculadora web pública y motor cuantitativo auditable para estimar la **strand
 
 ### Prerrequisitos
 - **Git Bash** (Windows) o bash (Linux/macOS)
-- **Python 3.11+** (probado en Python 3.12)
+- **Python 3.12** (el CI y la VM usan 3.12)
+- **[uv](https://docs.astral.sh/uv/)** — recomendado en Windows: instala y aísla Python 3.12 sin tocar el Python del sistema
 - **Node.js 20+** y `npm`
 - *(Opcional)* **Docker** + **Docker Compose**
 
-### 1. Backend local (Git Bash)
+
+
+### 1. Backend local
+
+#### Git Bash / Linux / macOS
+
 ```bash
 # Crear y activar entorno virtual
 python -m venv .venv
@@ -45,8 +52,23 @@ pip install -r backend/requirements.txt
 RATE_LIMIT_ENABLED=false pytest backend/tests -v --cov=backend/core --cov-report=term-missing
 
 # Levantar API FastAPI en desarrollo (puerto 8000)
-uvicorn backend.api.main:app --reload --host 0.0.0.0 --port 8000
+uvicorn backend.api.main:app --reload --host 127.0.0.1 --port 8000
 ```
+
+> El `python` del sistema debe ser **3.12**. Si es más nuevo (p. ej. 3.14), `pip` no encuentra wheels y falla: usá la opción con `uv` de abajo.
+
+#### Windows (PowerShell) — recomendado con `uv`
+
+Ejecutar desde la raíz del repo:
+
+```powershell
+uv --version
+uv python list
+uv venv --python 3.12 .venv
+uv pip install --python .venv\Scripts\python.exe -r backend\requirements.txt
+uv run uvicorn backend.api.main:app --reload --host 127.0.0.1 --port 8000
+```
+
 Documentación interactiva OpenAPI disponible en `http://localhost:8000/docs`.
 
 ### 2. Frontend local (Git Bash)
