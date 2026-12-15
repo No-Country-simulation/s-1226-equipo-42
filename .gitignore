@@ -35,8 +35,10 @@ coverage.xml
 # Environment & Secrets
 .env
 .env.local
+.env.production
 .env.*.local
 !.env.example
+!.env.production.example
 
 # Node / Frontend / Vite
 frontend/node_modules/

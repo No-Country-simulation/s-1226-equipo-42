@@ -5,11 +5,18 @@ services:
       dockerfile: backend/Dockerfile
     container_name: stranded-capacity-backend
     ports:
-      - "8000:8000"
+      # Local dev only: bind to loopback so the backend is not exposed on LAN/OCI.
+      # For proxy deployments use docker-compose.oci.yml (backend not published).
+      - "127.0.0.1:8000:8000"
     environment:
       CORS_ORIGINS: "http://localhost:5173,http://127.0.0.1:5173"
       RATE_LIMIT_PER_MINUTE: "60"
       RATE_LIMIT_ENABLED: "true"
+      # Local dev has no reverse proxy; override with NGINX/Caddy peer IP or CIDR
+      # when running behind a proxy (see .env.production.example and docs/DEPLOYMENT.md).
+      TRUSTED_PROXIES: "127.0.0.1,::1"
+      DOCS_ENABLED: "true"
+      MAX_REQUEST_BODY_BYTES: "16384"
       BENCHMARKS_PATH: "/app/data/benchmarks.json"
       LOG_LEVEL: "INFO"
     restart: unless-stopped
