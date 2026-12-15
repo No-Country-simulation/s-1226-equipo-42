@@ -52,7 +52,8 @@ test('frontend client validates /health, ETag/304 assumptions, 4-driver OAT esti
     const result = await exportsForClient.fetchEstimate(input);
     assert.equal(result.mode, 'live');
     assert.ok(result.requestId && result.requestId.length >= 32);
-    assert.deepEqual(result.data.inputs, input);
+    // The client runs in a VM realm; compare the JSON contract, not realm prototypes.
+    assert.deepEqual(JSON.parse(JSON.stringify(result.data.inputs)), input);
 
     const direct = await fetch('http://localhost:8000/api/v1/estimate', {
       method: 'POST',
@@ -60,7 +61,7 @@ test('frontend client validates /health, ETag/304 assumptions, 4-driver OAT esti
       body: JSON.stringify(input),
     });
     assert.equal(direct.status, 200);
-    assert.deepEqual(result.data, await direct.json());
+    assert.deepEqual(JSON.parse(JSON.stringify(result.data)), await direct.json());
     assert.equal(Object.keys(result.data.outputs).length, 5);
     assert.equal(Object.keys(result.data.kpis).length, 3);
     assert.equal(result.data.sensitivity.length, 4);
