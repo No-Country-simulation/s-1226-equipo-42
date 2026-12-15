@@ -149,20 +149,20 @@ export function SensitivityTornado({
                     </div>
 
                     {/* Proportional Divergent Axis: symmetric fixed-label + 1fr bar tracks */}
-                    <div className="grid grid-cols-2 items-center lg:col-span-8">
+                    <div className="grid min-w-0 grid-cols-2 items-center lg:col-span-8">
                       {/* Left wing: fixed label column + uniform 1fr bar track aligned to center axis */}
                       <div
-                        className="grid grid-cols-[78px_1fr] items-center gap-2 border-r pr-1 sm:grid-cols-[126px_1fr]"
+                        className="grid min-w-0 grid-cols-[minmax(0,72px)_1fr] items-center gap-1.5 border-r pr-1 sm:grid-cols-[minmax(0,144px)_1fr] sm:gap-2"
                         style={{ borderColor: 'var(--border-strong)' }}
                       >
-                        <span className="font-mono-num text-right text-[11px] whitespace-nowrap text-[var(--text-secondary)]">
+                        <span className="font-mono-num truncate text-right text-[10.5px] text-[var(--text-secondary)] sm:text-[11px]">
                           {formatCompactUsd(item.lowDelta, { signed: 'auto' })}
                           <span className="hidden text-[var(--text-muted)] sm:inline">
                             {' '}
                             ({formatNumber(item.lowPct, 1)}%)
                           </span>
                         </span>
-                        <div className="flex h-5 w-full items-center justify-end">
+                        <div className="flex h-5 min-w-0 w-full items-center justify-end">
                           <div
                             className="ns-bar-smooth h-4 rounded-l"
                             style={{
@@ -175,8 +175,8 @@ export function SensitivityTornado({
                       </div>
 
                       {/* Right wing: uniform 1fr bar track aligned to center axis + fixed label column */}
-                      <div className="grid grid-cols-[1fr_78px] items-center gap-2 pl-1 sm:grid-cols-[1fr_126px]">
-                        <div className="flex h-5 w-full items-center justify-start">
+                      <div className="grid min-w-0 grid-cols-[1fr_minmax(0,72px)] items-center gap-1.5 pl-1 sm:grid-cols-[1fr_minmax(0,144px)] sm:gap-2">
+                        <div className="flex h-5 min-w-0 w-full items-center justify-start">
                           <div
                             className="ns-bar-smooth h-4 rounded-r"
                             style={{
@@ -186,7 +186,7 @@ export function SensitivityTornado({
                             }}
                           />
                         </div>
-                        <span className="font-mono-num text-left text-[11px] whitespace-nowrap text-[var(--text-secondary)]">
+                        <span className="font-mono-num truncate text-left text-[10.5px] text-[var(--text-secondary)] sm:text-[11px]">
                           {formatCompactUsd(item.highDelta, { signed: 'auto' })}
                           <span className="hidden text-[var(--text-muted)] sm:inline">
                             {' '}
@@ -252,31 +252,34 @@ export function SensitivityTornado({
             )}
           </div>
 
-          <table className="sr-only">
-            <caption>Sensibilidad One-at-a-Time (OAT) sobre pérdida anual</caption>
-            <thead>
-              <tr>
-                <th>Ranking</th>
-                <th>Supuesto</th>
-                <th>ID</th>
-                <th>Desvío bajo (USD)</th>
-                <th>Desvío alto (USD)</th>
-                <th>Amplitud total (USD)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {enriched.map((item, idx) => (
-                <tr key={item.variable}>
-                  <td>#{idx + 1}</td>
-                  <td>{item.label}</td>
-                  <td>{item.assumption_id}</td>
-                  <td>{formatExactUsd(item.lowDelta)}</td>
-                  <td>{formatExactUsd(item.highDelta)}</td>
-                  <td>{formatExactUsd(item.impact_usd_delta)}</td>
+          {/* Wrap table in a block sr-only container so Chromium `display: table` cannot widen scrollWidth */}
+          <div className="sr-only">
+            <table>
+              <caption>Sensibilidad One-at-a-Time (OAT) sobre pérdida anual</caption>
+              <thead>
+                <tr>
+                  <th>Ranking</th>
+                  <th>Supuesto</th>
+                  <th>ID</th>
+                  <th>Desvío bajo (USD)</th>
+                  <th>Desvío alto (USD)</th>
+                  <th>Amplitud total (USD)</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {enriched.map((item, idx) => (
+                  <tr key={item.variable}>
+                    <td>#{idx + 1}</td>
+                    <td>{item.label}</td>
+                    <td>{item.assumption_id}</td>
+                    <td>{formatExactUsd(item.lowDelta)}</td>
+                    <td>{formatExactUsd(item.highDelta)}</td>
+                    <td>{formatExactUsd(item.impact_usd_delta)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </GlowCard>
       </GlowBentoGroup>
     </section>

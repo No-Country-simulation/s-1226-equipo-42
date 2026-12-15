@@ -90,7 +90,7 @@ export function GlowBentoGroup({
   }, [proximityRadius]);
 
   return (
-    <div ref={groupRef} className={className}>
+    <div ref={groupRef} className={`min-w-0 max-w-full ${className}`}>
       {children}
     </div>
   );
@@ -121,7 +121,7 @@ export function GlowCard({
     <Tag
       id={id}
       data-glow-accent={accent}
-      className={`ns-card ns-glow-card ${className}`}
+      className={`ns-card ns-glow-card min-w-0 max-w-full ${className}`}
       style={style}
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}

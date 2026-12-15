@@ -535,3 +535,58 @@ def test_default_rate_limit_calibrated_for_interactive_ux() -> None:
     assert cfg.rate_limit_per_minute == 120
     assert cfg.max_request_body_bytes == 16_384
     assert cfg.docs_enabled is True
+
+
+def test_cors_exposes_etag_and_allows_if_none_match_for_304_revalidation() -> None:
+    """PR #8: Cross-origin browsers must read ETag/X-Request-ID and send If-None-Match for 304."""
+    allowed_origin = "http://localhost:5173"
+    app = create_app(rate_limit_enabled=False)
+
+    with TestClient(app) as client:
+        first = client.get("/api/v1/assumptions", headers={"Origin": allowed_origin})
+        assert first.status_code == 200
+        assert first.headers["Access-Control-Allow-Origin"] == allowed_origin
+
+        exposed = {
+            header.strip().lower()
+            for header in first.headers.get("Access-Control-Expose-Headers", "").split(",")
+            if header.strip()
+        }
+        assert "etag" in exposed
+        assert "x-request-id" in exposed
+
+        etag = first.headers.get("ETag")
+        assert etag
+
+        preflight = client.options(
+            "/api/v1/assumptions",
+            headers={
+                "Origin": allowed_origin,
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "If-None-Match",
+            },
+        )
+        assert preflight.status_code == 200
+        assert preflight.headers["Access-Control-Allow-Origin"] == allowed_origin
+        allowed_headers = {
+            header.strip().lower()
+            for header in preflight.headers.get("Access-Control-Allow-Headers", "").split(",")
+            if header.strip()
+        }
+        assert "if-none-match" in allowed_headers
+
+        revalidated = client.get(
+            "/api/v1/assumptions",
+            headers={"Origin": allowed_origin, "If-None-Match": etag},
+        )
+        assert revalidated.status_code == 304
+        assert revalidated.content == b""
+        assert revalidated.headers["Access-Control-Allow-Origin"] == allowed_origin
+        assert revalidated.headers["ETag"] == etag
+        revalidated_exposed = {
+            header.strip().lower()
+            for header in revalidated.headers.get("Access-Control-Expose-Headers", "").split(",")
+            if header.strip()
+        }
+        assert "etag" in revalidated_exposed
+        assert "x-request-id" in revalidated_exposed

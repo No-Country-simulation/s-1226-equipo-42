@@ -302,7 +302,7 @@ export function ExecutiveHeroCard({ data, assumptions, delta }: ExecutiveHeroCar
         </GlowCard>
 
         {/* Card 3: Isometric Rack Topology */}
-        <div className="xl:col-span-5">
+        <div className="min-w-0 xl:col-span-5">
           <IsometricRacksSvg
             paidMw={paidMw}
             effectiveMw={effectiveMw}

@@ -200,7 +200,8 @@ def create_app(
         allow_origins=cfg.parsed_cors_origins(),
         allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Content-Type", "X-Request-ID"],
+        allow_headers=["Content-Type", "X-Request-ID", "If-None-Match"],
+        expose_headers=["ETag", "X-Request-ID"],
     )
     application.add_middleware(SecurityHeadersLoggingASGIMiddleware)
 

@@ -122,7 +122,7 @@ export function ScenarioComparisonChart({
               ))}
             </div>
 
-            <div className="relative z-10 grid h-full grid-cols-3 items-end gap-3 sm:gap-6">
+            <div className="relative z-10 grid h-full min-w-0 grid-cols-3 items-end gap-1.5 sm:gap-6">
               {scenarios.map((scenario) => {
                 const lossPct =
                   scenario.loss > 0 ? Math.max(4, (scenario.loss / maxChartValue) * 100) : 0;
@@ -132,12 +132,12 @@ export function ScenarioComparisonChart({
                 return (
                   <div
                     key={scenario.key}
-                    className="flex h-full items-end justify-center gap-2 sm:gap-3.5"
+                    className="flex h-full min-w-0 items-end justify-center gap-1 sm:gap-3.5"
                   >
                     {/* Annual Loss Bar Column */}
-                    <div className="flex h-full flex-1 max-w-[78px] flex-col items-center justify-end">
+                    <div className="flex h-full min-w-0 flex-1 max-w-[78px] flex-col items-center justify-end">
                       <span
-                        className="mb-1 text-[11px] font-semibold whitespace-nowrap text-[var(--text-primary)] tabular-nums"
+                        className="mb-1 text-[10px] font-semibold whitespace-nowrap text-[var(--text-primary)] tabular-nums sm:text-[11px]"
                         title={`${scenario.label} — Pérdida anual: ${formatExactUsd(scenario.loss)}`}
                       >
                         {formatCompactUsd(scenario.loss)}
@@ -155,9 +155,9 @@ export function ScenarioComparisonChart({
                     </div>
 
                     {/* Recoverable Value Bar Column */}
-                    <div className="flex h-full flex-1 max-w-[78px] flex-col items-center justify-end">
+                    <div className="flex h-full min-w-0 flex-1 max-w-[78px] flex-col items-center justify-end">
                       <span
-                        className="mb-1 text-[11px] font-semibold whitespace-nowrap text-[var(--text-secondary)] tabular-nums"
+                        className="mb-1 text-[10px] font-semibold whitespace-nowrap text-[var(--text-secondary)] tabular-nums sm:text-[11px]"
                         title={`${scenario.label} — Valor recuperable: ${formatExactUsd(scenario.recovery)}`}
                       >
                         {formatCompactUsd(scenario.recovery)}
@@ -200,25 +200,28 @@ export function ScenarioComparisonChart({
         </div>
       )}
 
-      <table className="sr-only">
-        <caption>Comparación de pérdida anual y valor recuperable por escenario</caption>
-        <thead>
-          <tr>
-            <th>Escenario</th>
-            <th>Pérdida anual (USD/año)</th>
-            <th>Valor recuperable (USD/año)</th>
-          </tr>
-        </thead>
-        <tbody>
-          {scenarios.map((s) => (
-            <tr key={s.key}>
-              <td>{s.label}</td>
-              <td>{formatExactUsd(s.loss)}</td>
-              <td>{formatExactUsd(s.recovery)}</td>
+      {/* Wrap table in a block sr-only container so Chromium `display: table` cannot widen scrollWidth */}
+      <div className="sr-only">
+        <table>
+          <caption>Comparación de pérdida anual y valor recuperable por escenario</caption>
+          <thead>
+            <tr>
+              <th>Escenario</th>
+              <th>Pérdida anual (USD/año)</th>
+              <th>Valor recuperable (USD/año)</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {scenarios.map((s) => (
+              <tr key={s.key}>
+                <td>{s.label}</td>
+                <td>{formatExactUsd(s.loss)}</td>
+                <td>{formatExactUsd(s.recovery)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </GlowCard>
   );
 }
