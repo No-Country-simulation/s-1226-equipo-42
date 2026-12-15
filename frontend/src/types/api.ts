@@ -1,7 +1,14 @@
 /**
- * TypeScript interfaces synchronized 1-to-1 with FastAPI RF10 contract (backend/core/schemas.py).
+ * Strict TypeScript contracts synchronized 1:1 with backend/core/schemas.py (post-PR #2).
+ * Additive optional fields (region, confidence, limitations) are prepared for PR #3.
  */
 
+export const MAX_FACILITY_MW = 1_000_000;
+export const HIGH_FACILITY_WARNING_MW = 500;
+export const LOW_FACILITY_WARNING_MW = 0.5;
+export const EXPECTED_OAT_DRIVER_COUNT = 4;
+
+export type ThemeMode = 'dark' | 'light';
 export type CoolingType = 'air-cooled' | 'liquid-cooled' | 'hybrid';
 export type AssumptionCoolingType = CoolingType | 'all';
 export type ConfidenceLevel = 'preliminary' | 'low' | 'medium' | 'high';
@@ -12,6 +19,9 @@ export interface EstimateInput {
   current_utilization_pct: number;
   cooling_type: CoolingType;
 }
+
+/** Alias aligned with backend API contract naming. */
+export type EstimateRequest = EstimateInput;
 
 export interface RangeValue {
   low: number;
@@ -67,6 +77,7 @@ export interface EstimateOutput {
   model_version: string;
   dataset_version: string;
   dataset_status: DatasetStatus;
+  assumptions_used: string[];
   inputs: EstimateInput;
   outputs: EstimateOutputs;
   kpis: EstimateKPIs;
@@ -74,10 +85,14 @@ export interface EstimateOutput {
   warnings: string[];
 }
 
+/** Alias aligned with backend API contract naming. */
+export type EstimateResponse = EstimateOutput;
+
 export interface HealthResponse {
   status: 'ok';
   model_version: string;
   dataset_version: string;
+  dataset_status: DatasetStatus;
   assumptions_loaded: number;
 }
 
@@ -101,16 +116,21 @@ export interface AssumptionItem {
   source: string;
   year: number;
   geography: string;
-  confidence: ConfidenceLevel;
+  /** Additive PR #3 readiness: optional regional breakdown label. */
+  region?: string;
+  confidence?: ConfidenceLevel | string;
   status: DatasetStatus;
   justification: string;
-  limitations: string;
+  limitations?: string;
 }
 
 export interface BenchmarkDataset {
   metadata: DatasetMetadata;
   assumptions: AssumptionItem[];
 }
+
+/** Alias aligned with backend API contract naming. */
+export type AssumptionsResponse = BenchmarkDataset;
 
 export interface ApiErrorDetail {
   field: string;
@@ -122,6 +142,15 @@ export interface ApiErrorEnvelope {
   error: {
     code: string;
     message: string;
-    details: ApiErrorDetail[];
+    request_id?: string;
+    details?: ApiErrorDetail[];
   };
+}
+
+/** Ephemeral in-memory comparison delta vs. immediately prior valid calculation (EC-02 safe). */
+export interface EstimateDelta {
+  lossDeltaUsd: number;
+  lossDeltaPct: number | null;
+  recoveryDeltaUsd: number;
+  strandedMwDelta: number;
 }

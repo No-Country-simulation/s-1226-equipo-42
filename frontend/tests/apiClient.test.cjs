@@ -5,43 +5,291 @@ const path = require('node:path');
 const vm = require('node:vm');
 const ts = require('typescript');
 
-const source = fs.readFileSync(path.join(__dirname, '../src/services/apiClient.ts'), 'utf8')
+const source = fs
+  .readFileSync(path.join(__dirname, '../src/services/apiClient.ts'), 'utf8')
   .replace('import.meta.env.VITE_API_URL', 'undefined');
-const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true } }).outputText;
+const compiled = ts.transpileModule(source, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+}).outputText;
+
+const typesSource = fs.readFileSync(path.join(__dirname, '../src/types/api.ts'), 'utf8');
+const typesCompiled = ts.transpileModule(typesSource, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+}).outputText;
+const typesExports = {};
+vm.runInNewContext(typesCompiled, { exports: typesExports });
+
+const deltaSource = fs.readFileSync(path.join(__dirname, '../src/utils/delta.ts'), 'utf8');
+const deltaCompiled = ts.transpileModule(deltaSource, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+}).outputText;
+const deltaExports = {};
+vm.runInNewContext(deltaCompiled, { exports: deltaExports });
+
 const mock = require('../src/mocks/estimateMock.json');
 const input = { facility_mw: 3, current_utilization_pct: 10, cooling_type: 'hybrid' };
 
-function client(fetch) {
-  const exports = {};
-  vm.runInNewContext(compiled, { exports, require: () => mock, fetch, AbortController, setTimeout, clearTimeout });
-  return exports;
+function client(fetchImpl) {
+  const exportsObj = {};
+  vm.runInNewContext(compiled, {
+    exports: exportsObj,
+    require: () => mock,
+    fetch: fetchImpl,
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    Date,
+  });
+  return exportsObj;
 }
-function response(status, body) { return { ok: status >= 200 && status < 300, status, json: async () => body }; }
 
-test('connectivity failure returns the fixed, separately identified mock', async () => {
-  const result = await client(async () => { throw new TypeError('offline'); }).fetchEstimate(input);
+function makeResponse(status, body, headerMap = {}) {
+  const normalized = Object.fromEntries(
+    Object.entries(headerMap).map(([k, v]) => [k.toLowerCase(), v])
+  );
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: {
+      get: (name) => normalized[name.toLowerCase()] ?? null,
+    },
+    json: async () => body,
+  };
+}
+
+test('contract constants and estimateMock align 1:1 with PR #2 (4 OAT drivers, 6 assumptions_used, 1M MW cap)', () => {
+  assert.equal(typesExports.MAX_FACILITY_MW, 1_000_000);
+  assert.equal(typesExports.HIGH_FACILITY_WARNING_MW, 500);
+  assert.equal(typesExports.EXPECTED_OAT_DRIVER_COUNT, 4);
+
+  assert.equal(mock.sensitivity.length, 4);
+  assert.ok(mock.sensitivity.every((item) => item.assumption_id !== 'ASM-009'));
+  assert.deepEqual(mock.assumptions_used, [
+    'ASM-001',
+    'ASM-004',
+    'ASM-007',
+    'ASM-008',
+    'ASM-009',
+    'ASM-010',
+  ]);
+  assert.equal(mock.outputs.annual_financial_loss_usd.central, 8995759.49);
+});
+
+test('connectivity failure returns fixed, separately identified demo mock by default', async () => {
+  const result = await client(async () => {
+    throw new TypeError('offline');
+  }).fetchEstimate(input);
   assert.equal(result.mode, 'mock_fallback');
   assert.equal(result.data.inputs.facility_mw, 20);
   assert.match(result.notice, /ejemplo fijo/);
 });
 
-for (const status of [422, 429, 500]) {
-  test(`HTTP ${status} is surfaced without mock fallback`, async () => {
-    const api = client(async () => response(status, { error: { code: 'TEST_CODE', message: 'different server text', details: [{ field: 'body.facility_mw', code: 'bad', message: 'invalid' }] } }));
-    await assert.rejects(api.fetchEstimate(input), err => err.status === status && err.code === 'TEST_CODE' && err.details.length === 1);
+test('connectivity failure throws honest ApiError when allowOfflineMock is false', async () => {
+  const api = client(async () => {
+    throw new TypeError('offline');
+  });
+  await assert.rejects(
+    api.fetchEstimate(input, { allowOfflineMock: false }),
+    (err) => err.status === 0 && err.code === 'NETWORK_ERROR'
+  );
+});
+
+for (const status of [413, 422, 429, 500]) {
+  test(`HTTP ${status} is surfaced without mock fallback and propagates request_id`, async () => {
+    const api = client(async () =>
+      makeResponse(
+        status,
+        {
+          error: {
+            code: 'TEST_CODE',
+            message: 'different server text',
+            request_id: `req-${status}-abc`,
+            details: [{ field: 'body.facility_mw', code: 'bad', message: 'invalid' }],
+          },
+        },
+        { 'X-Request-ID': `req-${status}-abc` }
+      )
+    );
+    await assert.rejects(
+      api.fetchEstimate(input),
+      (err) =>
+        err.status === status &&
+        err.code === 'TEST_CODE' &&
+        err.requestId === `req-${status}-abc` &&
+        err.details.length === 1
+    );
   });
 }
 
-test('successful response preserves API data and submitted parameters', async () => {
+test('successful response preserves API data, submitted parameters, and X-Request-ID', async () => {
   let submitted;
-  const api = client(async (_url, init) => { submitted = JSON.parse(init.body); return response(200, { ...mock, inputs: input }); });
+  const api = client(async (_url, init) => {
+    submitted = JSON.parse(init.body);
+    return makeResponse(200, { ...mock, inputs: input }, { 'X-Request-ID': 'req-live-123' });
+  });
   const result = await api.fetchEstimate(input);
   assert.equal(result.mode, 'live');
+  assert.equal(result.requestId, 'req-live-123');
   assert.deepEqual(submitted, input);
   assert.deepEqual(result.data.inputs, input);
 });
 
 test('invalid success JSON is an error, not a mock', async () => {
-  const api = client(async () => ({ ok: true, status: 200, json: async () => { throw new Error('bad JSON'); } }));
-  await assert.rejects(api.fetchEstimate(input), err => err.code === 'INVALID_RESPONSE');
+  const api = client(async () => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => 'req-bad-json' },
+    json: async () => {
+      throw new Error('bad JSON');
+    },
+  }));
+  await assert.rejects(
+    api.fetchEstimate(input),
+    (err) => err.code === 'INVALID_RESPONSE' && err.requestId === 'req-bad-json'
+  );
+});
+
+test('fetchAssumptions caches ETag and sends If-None-Match handling 304 Not Modified', async () => {
+  const calls = [];
+  const catalog = {
+    metadata: {
+      dataset_version: '0.1.0-seed',
+      model_version: '0.1.0',
+      status: 'preliminary_seed',
+      last_updated: '2026-12-10',
+      maintainer: 'Equipo 42',
+      notes: 'seed',
+    },
+    assumptions: [{ id: 'ASM-001', variable: 'pue_air_cooled' }],
+  };
+
+  const api = client(async (_url, init) => {
+    calls.push(init?.headers || {});
+    if (calls.length === 1) {
+      return makeResponse(200, catalog, { ETag: '"0.1.0-seed-abc123"' });
+    }
+    return makeResponse(304, null, { ETag: '"0.1.0-seed-abc123"' });
+  });
+
+  const first = await api.fetchAssumptions();
+  const second = await api.fetchAssumptions();
+
+  assert.deepEqual(first, catalog);
+  assert.deepEqual(second, catalog);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0]['If-None-Match'], undefined);
+  assert.equal(calls[1]['If-None-Match'], '"0.1.0-seed-abc123"');
+});
+
+test('checkApiHealth reads enriched /health payload', async () => {
+  const payload = {
+    status: 'ok',
+    model_version: '0.1.0',
+    dataset_version: '0.1.0-seed',
+    dataset_status: 'preliminary_seed',
+    assumptions_loaded: 10,
+  };
+  let requestedUrl = '';
+  const api = client(async (url) => {
+    requestedUrl = url;
+    return makeResponse(200, payload);
+  });
+
+  const health = await api.checkApiHealth();
+  assert.match(requestedUrl, /\/health$/);
+  assert.deepEqual(health, payload);
+});
+
+function makeEstimate(mw, util, cooling, lossCentral, recoveryCentral = 0, strandedMw = 0) {
+  return {
+    ...mock,
+    inputs: {
+      facility_mw: mw,
+      current_utilization_pct: util,
+      cooling_type: cooling,
+    },
+    outputs: {
+      ...mock.outputs,
+      annual_financial_loss_usd: {
+        ...mock.outputs.annual_financial_loss_usd,
+        central: lossCentral,
+      },
+      recoverable_value_usd: {
+        ...mock.outputs.recoverable_value_usd,
+        central: recoveryCentral,
+      },
+      stranded_capacity_mw: {
+        ...mock.outputs.stranded_capacity_mw,
+        central: strandedMw,
+      },
+    },
+  };
+}
+
+test('calculateLossDelta handles loss increase, drop to $0 (-100%), rise from $0 (no NaN/Infinity), and zero diff', () => {
+  const { calculateLossDelta } = deltaExports;
+
+  // 1. Increase in annual financial loss
+  const inc = calculateLossDelta(10_000_000, 15_000_000);
+  assert.ok(inc);
+  assert.equal(inc.lossDeltaUsd, 5_000_000);
+  assert.equal(inc.lossDeltaPct, 50);
+
+  // 2. Drop to $0.00 (100% utilization) -> -100% and never suppressed as falsy
+  const toZero = calculateLossDelta(62_700_000, 0);
+  assert.ok(toZero);
+  assert.equal(toZero.lossDeltaUsd, -62_700_000);
+  assert.equal(toZero.lossDeltaPct, -100);
+
+  // 3. Rise from $0.00 -> valid positive USD delta with null pct (no NaN/Infinity)
+  const fromZero = calculateLossDelta(0, 51_000_000);
+  assert.ok(fromZero);
+  assert.equal(fromZero.lossDeltaUsd, 51_000_000);
+  assert.equal(fromZero.lossDeltaPct, null);
+  assert.equal(Number.isFinite(fromZero.lossDeltaUsd), true);
+
+  // 4. Zero / sub-epsilon diff -> null
+  assert.equal(calculateLossDelta(8_995_759.49, 8_995_759.49), null);
+  assert.equal(calculateLossDelta(0, 0), null);
+});
+
+test('advanceDeltaTracker anchors baseline during continuous drag, preserves badge on idle/resubmit, and promotes after >= 1200 ms pause', () => {
+  const { advanceDeltaTracker, createInitialDeltaTrackerState } = deltaExports;
+
+  const s0 = createInitialDeltaTrackerState();
+  const base50_14 = makeEstimate(50, 14, 'air-cooled', 62_700_000);
+  const mid50_50 = makeEstimate(50, 50, 'air-cooled', 31_350_000);
+  const zero50_100 = makeEstimate(50, 100, 'air-cooled', 0);
+  const rise50_25 = makeEstimate(50, 25, 'air-cooled', 51_000_000);
+
+  // Initial load seeds baseline with null delta
+  const s1 = advanceDeltaTracker(s0, base50_14, 1000);
+  assert.equal(s1.delta, null);
+
+  // Continuous drag (< 1200ms between ticks) stays anchored to 50MW / 14%
+  const s2 = advanceDeltaTracker(s1, mid50_50, 1200);
+  assert.ok(s2.delta);
+  assert.equal(s2.delta.lossDeltaUsd, -31_350_000);
+  assert.equal(s2.delta.lossDeltaPct, -50);
+
+  const s3 = advanceDeltaTracker(s2, zero50_100, 1360);
+  assert.ok(s3.delta);
+  assert.equal(s3.delta.lossDeltaUsd, -62_700_000);
+  assert.equal(s3.delta.lossDeltaPct, -100);
+
+  // Identical re-submit even after 5 seconds keeps the visible -100% Delta Badge intact
+  const s4 = advanceDeltaTracker(s3, zero50_100, 6500);
+  assert.ok(s4.delta);
+  assert.equal(s4.delta.lossDeltaUsd, -62_700_000);
+  assert.equal(s4.delta.lossDeltaPct, -100);
+
+  // New interaction after >= 1200ms pause promotes $0.00 as new baseline and rises cleanly without Infinity
+  const s5 = advanceDeltaTracker(s4, rise50_25, 6800);
+  assert.ok(s5.delta);
+  assert.equal(s5.delta.lossDeltaUsd, 51_000_000);
+  assert.equal(s5.delta.lossDeltaPct, null);
+
+  // Returning directly to the active baseline ($0.00) clears the badge cleanly
+  const s6 = advanceDeltaTracker(s5, zero50_100, 7000);
+  assert.equal(s6.delta, null);
 });

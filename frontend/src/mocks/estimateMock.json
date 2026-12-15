@@ -2,6 +2,14 @@
   "model_version": "0.1.0",
   "dataset_version": "0.1.0-seed",
   "dataset_status": "preliminary_seed",
+  "assumptions_used": [
+    "ASM-001",
+    "ASM-004",
+    "ASM-007",
+    "ASM-008",
+    "ASM-009",
+    "ASM-010"
+  ],
   "inputs": {
     "facility_mw": 20.0,
     "current_utilization_pct": 55.0,
@@ -118,21 +126,6 @@
       "high_output_usd": 9797011.75,
       "impact_usd_delta": 1393647.0,
       "explanation": "Un PUE mayor incrementa tanto el overhead térmico de capacidad varada como el consumo eléctrico asociado."
-    },
-    {
-      "rank": 5,
-      "assumption_id": "ASM-009",
-      "variable": "recoverable_share_pct",
-      "label": "Fracción Recuperable",
-      "unit": "%",
-      "low_input": 40.0,
-      "central_input": 55.0,
-      "high_input": 70.0,
-      "low_output_usd": 8995759.49,
-      "central_output_usd": 8995759.49,
-      "high_output_usd": 8995759.49,
-      "impact_usd_delta": 0.0,
-      "explanation": "Afecta el valor anualmente recuperable (recoverable_value_usd) y el tiempo de repago, sin alterar la pérdida bruta anual."
     }
   ],
   "warnings": []
