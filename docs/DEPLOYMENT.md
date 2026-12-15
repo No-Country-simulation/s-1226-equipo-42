@@ -107,19 +107,22 @@ Si cambia `data/benchmarks.json` o el `Dockerfile`, el rebuild incorpora el nuev
 
 ## 4. Opción B — systemd + Caddy (VM actual)
 
-Requisitos: Python 3.12 vía `uv`, repo clonado en `~/s-1226-equipo-42`, Caddy con TLS automático.
+Topología real de la VM: **Caddy vía snap** (TLS automático en `:80/:443`) → `reverse_proxy 127.0.0.1:8000` → **Uvicorn** como servicio `fastapi.service` (1 worker, sin `--reload`). El repo se clona en `~/s-1226-equipo-42`.
+
+> Ubuntu 20.04 trae Python 3.8, que no soporta las versiones de `numpy`/`pydantic` de `backend/requirements.txt`. No hace falta actualizar el sistema ni usar PPAs: `uv venv --python 3.12` descarga un Python 3.12 precompilado sin tocar el Python del sistema.
 
 ### 4.1 Entorno y dependencias
 ```bash
 cd ~/s-1226-equipo-42
-uv venv --python 3.12
+rm -rf .venv                      # solo si el .venv existente se creó con Python 3.8
+uv venv --python 3.12 .venv
 source .venv/bin/activate
 uv pip install -r backend/requirements.txt
 ```
-> `uv venv` no incluye `pip`: usar siempre `uv pip install -r ...` (no `pip install`).
+> `uv venv` no incluye `pip`: usar siempre `uv pip install -r ...` (no `pip install`, que usaría el Python del sistema). Verificar con `python --version` → `3.12.x`.
 
 ### 4.2 Variables de entorno (systemd)
-Crear `/etc/fastapi/fastapi.env` (permisos `644`, sin `export`, sin comillas):
+Crear `/etc/fastapi/fastapi.env` (permisos `644`, sin `export`, sin comillas). La app **no** carga `.env` sola; systemd inyecta estas variables en el proceso:
 ```ini
 CORS_ORIGINS=https://<tu-frontend>
 RATE_LIMIT_ENABLED=true
@@ -153,25 +156,101 @@ WantedBy=multi-user.target
 ```bash
 sudo systemctl daemon-reload
 sudo systemctl enable --now fastapi
+sudo systemctl status fastapi --no-pager
+curl -fsS http://127.0.0.1:8000/health
 ```
-- **No** usar `--reload` en producción.
+- **No** usar `--reload` en producción (es solo para desarrollo).
 - El backend escucha solo en `127.0.0.1:8000` (no abrir el 8000 en OCI/firewall).
 
-### 4.4 Caddy (HTTPS → backend)
-Caddy escucha en `:80/:443` con TLS automático y hace `reverse_proxy 127.0.0.1:8000` para `<tu-dominio-backend>`. Verificar que Caddy quede habilitado al reiniciar (`systemctl is-enabled snap.caddy.server.service` o el nombre del servicio instalado) y que el firewall permita solo `80/443`.
+### 4.4 Caddy vía snap (HTTPS → backend)
 
-### 4.5 Actualización de código
+En la VM Caddy se instaló con **snap** (`sudo snap install caddy`). Consecuencias importantes:
+
+- **El servicio se llama `snap.caddy.server.service`**, no `caddy.service` (`systemctl status caddy` devuelve `Unit caddy.service could not be found`; es normal con snap). Usar `snap services caddy` o `sudo systemctl status snap.caddy.server.service`.
+- **El snap no lee el Caddyfile directamente.** La configuración activa es el JSON que se pasa con `snap set caddy config=...` (se guarda en `/var/snap/caddy/common/caddy.json`). Editar `/var/snap/caddy/current/Caddyfile` y recargar no aplica cambios por sí solo.
+
+Editar el Caddyfile (dominio de backend → Uvicorn local):
+```bash
+sudo nano /var/snap/caddy/current/Caddyfile
+```
+```caddyfile
+<tu-dominio-backend> {
+    reverse_proxy 127.0.0.1:8000
+}
+```
+Caddy agrega `Host`, `X-Real-IP`, `X-Forwarded-For` y `X-Forwarded-Proto` automáticamente al hacer `reverse_proxy`. No reescribe el path, así que `/health` y `/api/v1/*` llegan intactos a FastAPI.
+
+Convertir el Caddyfile a JSON y aplicarlo:
+```bash
+# 1) Convertir a JSON (descarta trazas/warnings de stderr)
+sudo caddy adapt --config /var/snap/caddy/current/Caddyfile 2>/dev/null > /tmp/caddy.json
+cat /tmp/caddy.json
+
+# 2) Aplicar el JSON como configuración del snap
+sudo snap set caddy config="$(cat /tmp/caddy.json)"
+
+# 3) Asegurar que arranca al reiniciar y aplicar la configuración
+sudo systemctl enable --now snap.caddy.server.service
+sudo systemctl restart snap.caddy.server.service
+```
+> Cada vez que cambie el dominio o el upstream/puerto del Caddyfile, repetir `caddy adapt` + `snap set` + `restart`. `caddy fmt --overwrite` es opcional para formatear el Caddyfile.
+
+Verificar que Caddy escucha y responde por HTTPS:
+```bash
+snap services caddy
+sudo ss -tlnp | grep -E ':80|:443'          # debe mostrar caddy en :80 y :443
+sudo journalctl -u snap.caddy.server.service -n 100 --no-pager
+curl -fsS https://<tu-dominio-backend>/health
+```
+- Logs en tiempo real: `sudo journalctl -u snap.caddy.server.service -f`. Ahí aparecen la emisión del certificado (`obtaining certificate` / `certificate obtained successfully`), errores de ACME o fallos de conexión (`dial tcp 127.0.0.1:8000: connect: connection refused` → Uvicorn caído, `502 Bad Gateway`).
+- Firewall/OCI: permitir solo `80/tcp` y `443/tcp` (`sudo ufw allow 80/tcp`, `sudo ufw allow 443/tcp`) y que el DNS del dominio apunte a la IP pública de la VM. Caddy renueva el certificado Let's Encrypt automáticamente.
+- Diagnóstico rápido: si `ss` no muestra caddy en `:80/:443`, la configuración no se aplicó o el servicio no arrancó (revisar logs); si hay `:443` pero `curl` da `502`, el backend no responde en `127.0.0.1:8000` (`systemctl status fastapi`); si da `Connection refused` en `443`, Caddy no está escuchando o el firewall/DNS bloquea.
+
+### 4.5 Actualización de código (git pull → verificar deploy)
+
 ```bash
 cd ~/s-1226-equipo-42
 git fetch origin
 git checkout dev
 git pull --ff-only origin dev
+git log -1 --oneline
+
+# Solo si cambió requirements.txt (o siempre, es idempotente):
 source .venv/bin/activate
-uv pip install -r backend/requirements.txt   # necesario si cambió requirements.txt
+uv pip install -r backend/requirements.txt
+
+sudo systemctl restart fastapi
+
+# 1) Servicio activo y backend local
+sudo systemctl status fastapi --no-pager
+curl -fsS http://127.0.0.1:8000/health
+
+# 2) A través de Caddy (HTTPS)
+curl -fsS https://<tu-dominio-backend>/health
+
+# 3) Confirmar que el proceso es nuevo (fecha posterior al pull)
+ps -o pid,lstart,cmd -p "$(pgrep -f 'uvicorn backend.api.main' | head -n1)"
+```
+- Si `git log -1` muestra el commit nuevo, el proceso arrancó después del pull y `/health` responde `200` con el `dataset_version` esperado, el cambio está desplegado.
+- Si el cambio trae un endpoint nuevo, probarlo directo: `curl -fsS https://<tu-dominio-backend>/<ruta-nueva>`.
+- Caddy **no** se reinicia si solo cambió código del backend. Solo se re-aplica si cambia el dominio, el puerto de Uvicorn o el Caddyfile (ver 4.4).
+- Logs del backend: `sudo journalctl -u fastapi -n 50 --no-pager` (o `-f` en tiempo real).
+
+Script listo para usar (hace pull, instala dependencias si `requirements.txt` cambió, reinicia y verifica):
+```bash
+./scripts/deploy-vm.sh
+PUBLIC_URL=https://<tu-dominio-backend> ./scripts/deploy-vm.sh
+```
+El script usa la rama `dev` por defecto (se puede pasar otra: `./scripts/deploy-vm.sh <rama>`) y requiere `uv` en el `PATH` (el instalador lo deja en `~/.local/bin`).
+
+Rollback rápido si el deploy falla:
+```bash
+cd ~/s-1226-equipo-42
+git log --oneline -5
+git revert <commit-malo>        # o git checkout <commit-anterior> -- backend/ ...
 sudo systemctl restart fastapi
 curl -fsS http://127.0.0.1:8000/health
 ```
-Caddy no se reinicia si solo cambia el backend. Si cambia el Caddyfile, recargar Caddy y verificar `ss -tlnp | grep -E ':80|:443'`.
 
 ---
 
@@ -256,6 +335,10 @@ Comando completo para generar un archivo Markdown listo para pegar en la tarjeta
 | `/health` muestra `0.2.0-candidates` | Se desplegó `main`/dataset viejo | Desplegar `dev` (dataset `0.1.0-seed`) o esperar la promoción alineada. |
 | Cambios no aparecen tras `git pull` | Proceso viejo en memoria | `systemctl restart fastapi` (systemd) o `docker compose ... up -d --build` (Docker). |
 | `pip` intenta usar Python del sistema | `.venv` creado con `uv` no trae `pip` | Usar `uv pip install -r backend/requirements.txt`. |
+| `Unit caddy.service could not be found` | Caddy se instaló vía snap | Usar `snap services caddy` y `systemctl status snap.caddy.server.service`. |
+| Editar el Caddyfile no cambia nada / `Connection refused` en 443 | El snap no lee el Caddyfile directo; falta aplicar el JSON | `caddy adapt` → `snap set caddy config=...` → `systemctl restart snap.caddy.server.service`; verificar `ss -tlnp \| grep -E ':80\|:443'`. |
+| HTTPS `502 Bad Gateway` | Caddy responde pero Uvicorn no | `systemctl status fastapi`; probar `curl -fsS http://127.0.0.1:8000/health`; revisar `journalctl -u fastapi`. |
+| HTTPS no emite certificado / timeout | DNS no apunta a la VM o firewall bloquea 80/443 | Verificar DNS público, reglas OCI y `ufw allow 80/tcp`, `ufw allow 443/tcp`; logs de Caddy. |
 
 ---
 
