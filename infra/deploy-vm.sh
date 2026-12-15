@@ -2,8 +2,8 @@
 # Deploy the latest commit of a branch on the VM (Option B: systemd + Caddy snap).
 #
 # Usage:
-#   ./scripts/deploy-vm.sh [branch]
-#   PUBLIC_URL=https://your-backend ./scripts/deploy-vm.sh
+#   ./infra/deploy-vm.sh [branch]
+#   PUBLIC_URL=https://your-backend ./infra/deploy-vm.sh
 #
 # Optional env vars:
 #   REPO             repo path (default: parent of this script)

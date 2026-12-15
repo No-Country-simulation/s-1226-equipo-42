@@ -43,7 +43,7 @@ FastAPI (Uvicorn, 1 worker, --no-proxy-headers --no-access-log)
 
 ## 2. Variables de entorno
 
-Plantilla única: **`.env.production.example`** (raíz). Copiarla a `.env.production` (ignorada por git) o volcarla en `/etc/fastapi/fastapi.env` para systemd.
+Plantilla única: **`infra/env.production.example`**. Copiarla a `infra/.env.production` (ignorada por git) o volcar los valores en `/etc/fastapi/fastapi.env` para systemd.
 
 | Variable | Valor de producción | Notas |
 | :--- | :--- | :--- |
@@ -66,27 +66,27 @@ Plantilla única: **`.env.production.example`** (raíz). Copiarla a `.env.produc
 
 ## 3. Opción A — Docker + NGINX (referencia OCI)
 
-Archivos: `docker-compose.oci.yml`, `nginx/nginx.conf`, `backend/Dockerfile`, `.env.production.example`.
+Archivos (todos dentro de `infra/`): `docker-compose.oci.yml`, `nginx/nginx.conf`, `env.production.example`, más `backend/Dockerfile` y `data/benchmarks.json` del repo.
 
 ### 3.1 Primera puesta en marcha
 ```bash
-cp .env.production.example .env.production
-# Editar .env.production:
+cp infra/env.production.example infra/.env.production
+# Editar infra/.env.production:
 #   CORS_ORIGINS=https://<tu-frontend>
 #   TRUSTED_PROXIES=172.30.0.20   (coincide con la IP fija de NGINX en el compose)
 
-docker compose -f docker-compose.oci.yml up -d --build --wait
+docker compose -f infra/docker-compose.oci.yml up -d --build --wait
 ```
 
-- El compose carga **todas** las variables desde `.env.production`; no hay valores hardcodeados en el YAML.
+- El compose carga **todas** las variables desde `infra/.env.production`; no hay valores hardcodeados en el YAML. Las rutas (`build.context: ..`, `env_file`, volumen de NGINX) se resuelven relativas a `infra/`.
 - `depends_on: condition: service_healthy` espera el `HEALTHCHECK` del Dockerfile.
 - NGINX publica `:80`. Para evitar mixed-content, terminá TLS en `:443` (NGINX con certificados, Caddy delante o OCI Load Balancer) y apuntá el frontend a `https://<tu-backend>`.
-- `nginx/nginx.conf` ya incluye `proxy_http_version 1.1`, `Host`, `X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`, `access_log off` y no reescribe URIs. No habilitar `proxy_cache` ni reescribir `ETag` (el `304` debe pasar intacto).
+- `infra/nginx/nginx.conf` ya incluye `proxy_http_version 1.1`, `Host`, `X-Real-IP`, `X-Forwarded-For`, `X-Forwarded-Proto`, `access_log off` y no reescribe URIs. No habilitar `proxy_cache` ni reescribir `ETag` (el `304` debe pasar intacto).
 - `client_max_body_size 1m` se deja **por encima** del guard ASGI de 16 KB a propósito: así los cuerpos >16 KB llegan a FastAPI y reciben el `413` JSON del contrato (con CORS y `X-Request-ID`) en lugar de un HTML de NGINX.
 
 ### 3.2 Verificación
 ```bash
-docker compose -f docker-compose.oci.yml ps
+docker compose -f infra/docker-compose.oci.yml ps
 curl -i http://127.0.0.1/health
 curl -i http://127.0.0.1/api/v1/health
 curl -sS -D - -o /dev/null http://127.0.0.1/api/v1/assumptions   # guardar ETag
@@ -99,7 +99,7 @@ Con TLS configurado, repetir contra `https://<tu-backend>`.
 ### 3.3 Actualización
 ```bash
 git pull
-docker compose -f docker-compose.oci.yml up -d --build --wait
+docker compose -f infra/docker-compose.oci.yml up -d --build --wait
 ```
 Si cambia `data/benchmarks.json` o el `Dockerfile`, el rebuild incorpora el nuevo archivo en `/app/data/benchmarks.json`. No hace falta reiniciar NGINX si solo cambió el backend; sí reutilizar el mismo `TRUSTED_PROXIES`.
 
@@ -238,10 +238,10 @@ ps -o pid,lstart,cmd -p "$(pgrep -f 'uvicorn backend.api.main' | head -n1)"
 
 Script listo para usar (hace pull, instala dependencias si `requirements.txt` cambió, reinicia y verifica):
 ```bash
-./scripts/deploy-vm.sh
-PUBLIC_URL=https://<tu-dominio-backend> ./scripts/deploy-vm.sh
+./infra/deploy-vm.sh
+PUBLIC_URL=https://<tu-dominio-backend> ./infra/deploy-vm.sh
 ```
-El script usa la rama `dev` por defecto (se puede pasar otra: `./scripts/deploy-vm.sh <rama>`) y requiere `uv` en el `PATH` (el instalador lo deja en `~/.local/bin`).
+El script usa la rama `dev` por defecto (se puede pasar otra: `./infra/deploy-vm.sh <rama>`) y requiere `uv` en el `PATH` (el instalador lo deja en `~/.local/bin`).
 
 Rollback rápido si el deploy falla:
 ```bash
@@ -348,7 +348,7 @@ Comando completo para generar un archivo Markdown listo para pegar en la tarjeta
 - [ ] TLS/HTTPS activo en `:443`; puertos públicos solo `80/443`.
 - [ ] `DOCS_ENABLED=false`, `TRUSTED_PROXIES` acotado, `MAX_REQUEST_BODY_BYTES=16384`.
 - [ ] `CORS_ORIGINS` con dominios exactos del frontend (sin `*`).
-- [ ] `.env.production` / `.env` reales fuera de git y con permisos restringidos.
+- [ ] `infra/.env.production` / `.env` reales fuera de git y con permisos restringidos.
 - [ ] Uvicorn con `--workers 1 --no-proxy-headers --no-access-log` y sin `--reload`.
 - [ ] `systemctl is-enabled fastapi` y el servicio de Caddy/NGINX `enabled`.
 - [ ] CI + E2E del repo en verde antes de mergear (PR a `dev`).

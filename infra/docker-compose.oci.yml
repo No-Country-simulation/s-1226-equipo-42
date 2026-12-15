@@ -1,23 +1,23 @@
 # OCI reference topology: FastAPI container (private network) + NGINX reverse proxy.
 #
-# Setup:
-#   cp .env.production.example .env.production   # edit CORS_ORIGINS and values for your host
-#   docker compose -f docker-compose.oci.yml up -d --build --wait
+# Setup (from the repo root):
+#   cp infra/env.production.example infra/.env.production   # edit CORS_ORIGINS and values for your host
+#   docker compose -f infra/docker-compose.oci.yml up -d --build --wait
 #
-# All runtime variables are loaded from .env.production (git-ignored); nothing is
-# hardcoded here. See docs/DEPLOYMENT.md for TLS termination, verification and updates.
+# All runtime variables are loaded from infra/.env.production (git-ignored); nothing
+# is hardcoded here. See docs/DEPLOYMENT.md for TLS termination, verification and updates.
 #
 # Ports / routes:
 #   - Public: NGINX :80 (terminate TLS on :443 at NGINX/Caddy/OCI LB) -> /health, /api/v1/*
 #   - Internal only: backend :8000 (not published on the host)
-#   - TRUSTED_PROXIES in .env.production must match the NGINX container IP (172.30.0.20).
+#   - TRUSTED_PROXIES in infra/.env.production must match the NGINX container IP (172.30.0.20).
 
 name: stranded-capacity-oci
 
 services:
   backend:
     build:
-      context: .
+      context: ..
       dockerfile: backend/Dockerfile
     container_name: stranded-capacity-backend
     env_file:
