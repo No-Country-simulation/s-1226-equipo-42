@@ -21,8 +21,14 @@ import {
   createInitialDeltaTrackerState,
   type DeltaTrackerState,
 } from '../utils/delta';
+import {
+  createRateLimitedPlan,
+  DEFAULT_RATE_BUDGET_CONFIG,
+  flushPendingValue,
+  scheduleValue,
+  type RateLimitedPlan,
+} from '../utils/rateBudget';
 
-const THROTTLE_MS = 160;
 const REFRESH_INDICATOR_DELAY_MS = 200;
 
 export interface CalculatorValidation {
@@ -144,7 +150,12 @@ export function useCalculator(initial?: Partial<EstimateInput>): UseCalculatorSt
    */
   const deltaTrackerRef = useRef<DeltaTrackerState>(createInitialDeltaTrackerState());
   const hasResultRef = useRef<boolean>(false);
-  const lastDispatchAtRef = useRef<number>(0);
+  /**
+   * In-memory sliding-window rate budget (EC-02 safe, zero localStorage).
+   * Enforces <= 100 req / 60s strictly below backend SlowAPI default (120/min per IP)
+   * with short responsive bursts (160 ms) and guaranteed trailing flush of the latest value.
+   */
+  const ratePlanRef = useRef<RateLimitedPlan<EstimateInput>>(createRateLimitedPlan());
   const trailingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -201,7 +212,6 @@ export function useCalculator(initial?: Partial<EstimateInput>): UseCalculatorSt
 
       const controller = new AbortController();
       abortRef.current = controller;
-      lastDispatchAtRef.current = Date.now();
 
       setInFlight(true);
       setError(null);
@@ -253,7 +263,50 @@ export function useCalculator(initial?: Partial<EstimateInput>): UseCalculatorSt
     [clearRefreshDelayTimer]
   );
 
-  // Level-1 live slider: 160 ms leading+trailing throttle (~5-6 req/s max, well within 120 req/min)
+  const scheduleTrailingFlush = useCallback(
+    (delayMs: number) => {
+      clearTrailingTimer();
+      trailingTimerRef.current = setTimeout(() => {
+        trailingTimerRef.current = null;
+        const outcome = flushPendingValue(
+          ratePlanRef.current,
+          Date.now(),
+          DEFAULT_RATE_BUDGET_CONFIG
+        );
+        ratePlanRef.current = outcome.plan;
+
+        if (outcome.dispatched) {
+          void executeEstimate(outcome.dispatched);
+        } else if (outcome.waitMs > 0) {
+          scheduleTrailingFlush(outcome.waitMs);
+        }
+      }, Math.max(1, delayMs));
+    },
+    [clearTrailingTimer, executeEstimate]
+  );
+
+  const enqueueEstimate = useCallback(
+    (inputToRun: EstimateInput) => {
+      clearTrailingTimer();
+      const outcome = scheduleValue(
+        ratePlanRef.current,
+        inputToRun,
+        Date.now(),
+        DEFAULT_RATE_BUDGET_CONFIG
+      );
+      ratePlanRef.current = outcome.plan;
+
+      if (outcome.dispatched) {
+        void executeEstimate(outcome.dispatched);
+      } else if (outcome.waitMs > 0) {
+        scheduleTrailingFlush(outcome.waitMs);
+      }
+    },
+    [clearTrailingTimer, executeEstimate, scheduleTrailingFlush]
+  );
+
+  // Rate-budgeted live slider: agile 160 ms short bursts, smooth 600 ms sustained pacing,
+  // hard ceiling <= 100 req/min (strictly under backend 120/min per IP) + guaranteed trailing flush.
   const parsedMw = validation.parsedInput?.facility_mw;
   const parsedUtil = validation.parsedInput?.current_utilization_pct;
   const parsedCooling = validation.parsedInput?.cooling_type;
@@ -267,6 +320,11 @@ export function useCalculator(initial?: Partial<EstimateInput>): UseCalculatorSt
       parsedUtil === undefined ||
       parsedCooling === undefined
     ) {
+      ratePlanRef.current = {
+        ...ratePlanRef.current,
+        pending: null,
+        scheduledAtMs: null,
+      };
       if (abortRef.current) {
         abortRef.current.abort();
       }
@@ -283,16 +341,7 @@ export function useCalculator(initial?: Partial<EstimateInput>): UseCalculatorSt
       cooling_type: parsedCooling,
     };
 
-    const elapsed = Date.now() - lastDispatchAtRef.current;
-    if (elapsed >= THROTTLE_MS) {
-      void executeEstimate(inputToRun);
-    } else {
-      const waitMs = Math.max(16, THROTTLE_MS - elapsed);
-      trailingTimerRef.current = setTimeout(() => {
-        trailingTimerRef.current = null;
-        void executeEstimate(inputToRun);
-      }, waitMs);
-    }
+    enqueueEstimate(inputToRun);
 
     return () => {
       clearTrailingTimer();
@@ -303,7 +352,7 @@ export function useCalculator(initial?: Partial<EstimateInput>): UseCalculatorSt
     parsedMw,
     parsedUtil,
     parsedCooling,
-    executeEstimate,
+    enqueueEstimate,
     clearTrailingTimer,
     clearRefreshDelayTimer,
   ]);
@@ -329,12 +378,12 @@ export function useCalculator(initial?: Partial<EstimateInput>): UseCalculatorSt
       );
       return;
     }
-    void executeEstimate(validation.parsedInput);
+    enqueueEstimate(validation.parsedInput);
   }, [
     validation.valid,
     validation.errorMessage,
     validation.parsedInput,
-    executeEstimate,
+    enqueueEstimate,
     clearTrailingTimer,
   ]);
 

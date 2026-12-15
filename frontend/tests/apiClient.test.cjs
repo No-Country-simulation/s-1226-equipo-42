@@ -26,6 +26,16 @@ const deltaCompiled = ts.transpileModule(deltaSource, {
 const deltaExports = {};
 vm.runInNewContext(deltaCompiled, { exports: deltaExports });
 
+const rateBudgetSource = fs.readFileSync(
+  path.join(__dirname, '../src/utils/rateBudget.ts'),
+  'utf8'
+);
+const rateBudgetCompiled = ts.transpileModule(rateBudgetSource, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+}).outputText;
+const rateBudgetExports = {};
+vm.runInNewContext(rateBudgetCompiled, { exports: rateBudgetExports });
+
 const mock = require('../src/mocks/estimateMock.json');
 const input = { facility_mw: 3, current_utilization_pct: 10, cooling_type: 'hybrid' };
 
@@ -292,4 +302,187 @@ test('advanceDeltaTracker anchors baseline during continuous drag, preserves bad
   // Returning directly to the active baseline ($0.00) clears the badge cleanly
   const s6 = advanceDeltaTracker(s5, zero50_100, 7000);
   assert.equal(s6.delta, null);
+});
+
+test('rateBudget enforces <= 100 req/min (< 120 backend limit) over 60s continuous drag (376 changes @ 160ms) with exact trailing flush', () => {
+  const {
+    BACKEND_RATE_LIMIT_PER_MINUTE,
+    DEFAULT_RATE_BUDGET_CONFIG,
+    createRateLimitedPlan,
+    scheduleValue,
+    flushPendingValue,
+  } = rateBudgetExports;
+
+  assert.equal(BACKEND_RATE_LIMIT_PER_MINUTE, 120);
+  assert.ok(DEFAULT_RATE_BUDGET_CONFIG.maxRequests < BACKEND_RATE_LIMIT_PER_MINUTE);
+
+  let plan = createRateLimitedPlan();
+  const dispatched = [];
+  const totalChanges = 376; // t = 0, 160, 320, ..., 60,000 ms (full 60s continuous drag)
+
+  for (let idx = 0; idx < totalChanges; idx += 1) {
+    const t = idx * 160;
+
+    // Fire any pending scheduled trailing timer that became due at or before `t`
+    while (plan.scheduledAtMs !== null && plan.scheduledAtMs <= t) {
+      const fireAt = plan.scheduledAtMs;
+      const flushed = flushPendingValue(plan, fireAt, DEFAULT_RATE_BUDGET_CONFIG);
+      plan = flushed.plan;
+      if (flushed.dispatched !== null) {
+        dispatched.push({ value: flushed.dispatched, at: fireAt });
+      }
+    }
+
+    const scheduled = scheduleValue(plan, idx, t, DEFAULT_RATE_BUDGET_CONFIG);
+    plan = scheduled.plan;
+    if (scheduled.dispatched !== null) {
+      dispatched.push({ value: scheduled.dispatched, at: t });
+    }
+  }
+
+  // Run final trailing flush after user stops dragging so UI always catches up to last input
+  let safetySteps = 0;
+  while (plan.pending !== null && plan.scheduledAtMs !== null && safetySteps < 5) {
+    safetySteps += 1;
+    const fireAt = plan.scheduledAtMs;
+    const flushed = flushPendingValue(plan, fireAt, DEFAULT_RATE_BUDGET_CONFIG);
+    plan = flushed.plan;
+    if (flushed.dispatched !== null) {
+      dispatched.push({ value: flushed.dispatched, at: fireAt });
+    }
+  }
+
+  assert.equal(plan.pending, null);
+  assert.ok(dispatched.length > 0);
+  // Final emitted value MUST match exact last user input (375)
+  assert.equal(dispatched[dispatched.length - 1].value, totalChanges - 1);
+
+  // Short burst responsiveness: first 10 dispatches stay at 160 ms cadence
+  for (let i = 1; i < 10; i += 1) {
+    assert.equal(dispatched[i].at - dispatched[i - 1].at, 160);
+  }
+
+  // Strict sliding-window invariant: EVERY 60,000 ms window has <= 100 requests (< 120 backend limit)
+  const inFirst60s = dispatched.filter((entry) => entry.at <= 60_000).length;
+  assert.ok(
+    inFirst60s <= DEFAULT_RATE_BUDGET_CONFIG.maxRequests,
+    `Expected <= ${DEFAULT_RATE_BUDGET_CONFIG.maxRequests} requests in 60s, got ${inFirst60s}`
+  );
+  assert.ok(inFirst60s < BACKEND_RATE_LIMIT_PER_MINUTE);
+
+  for (const entry of dispatched) {
+    const windowCount = dispatched.filter(
+      (other) => other.at >= entry.at - 60_000 && other.at <= entry.at
+    ).length;
+    assert.ok(
+      windowCount <= DEFAULT_RATE_BUDGET_CONFIG.maxRequests,
+      `Sliding window at t=${entry.at} exceeded budget: ${windowCount}`
+    );
+  }
+});
+
+test('fetchEstimate timeout covers full response body read (headers in 10ms, slow text() aborts with TIMEOUT_ERROR)', async () => {
+  let receivedSignal = null;
+  let bodyTimer = null;
+
+  const api = client(async (_url, init) => {
+    receivedSignal = init.signal;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return {
+      ok: true,
+      status: 200,
+      headers: {
+        get: (name) => (name.toLowerCase() === 'x-request-id' ? 'req-slow-body' : null),
+      },
+      text: () =>
+        new Promise((resolve, reject) => {
+          const onAbort = () => {
+            if (bodyTimer) clearTimeout(bodyTimer);
+            const abortErr = new Error('Body stream aborted');
+            abortErr.name = 'AbortError';
+            reject(abortErr);
+          };
+          init.signal.addEventListener('abort', onAbort, { once: true });
+          bodyTimer = setTimeout(() => {
+            init.signal.removeEventListener('abort', onAbort);
+            resolve(JSON.stringify(mock));
+          }, 250);
+        }),
+    };
+  });
+
+  await assert.rejects(
+    api.fetchEstimate(input, { timeoutMs: 45 }),
+    (err) =>
+      err.name === 'ApiError' &&
+      err.status === 0 &&
+      err.code === 'TIMEOUT_ERROR' &&
+      err.requestId === 'req-slow-body'
+  );
+  assert.equal(receivedSignal.aborted, true);
+});
+
+test('fetchEstimate timeout also aborts slow json() body when text() is absent', async () => {
+  let bodyTimer = null;
+  const api = client(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => 'req-slow-json' },
+      json: () =>
+        new Promise((resolve) => {
+          bodyTimer = setTimeout(() => resolve(mock), 250);
+        }),
+    };
+  });
+
+  try {
+    await assert.rejects(
+      api.fetchEstimate(input, { timeoutMs: 45 }),
+      (err) =>
+        err.name === 'ApiError' &&
+        err.status === 0 &&
+        err.code === 'TIMEOUT_ERROR' &&
+        err.requestId === 'req-slow-json'
+    );
+  } finally {
+    if (bodyTimer) clearTimeout(bodyTimer);
+  }
+});
+
+test('fetchEstimate distinguishes external signal abort during body read from timeout', async () => {
+  const externalController = new AbortController();
+  let bodyTimer = null;
+
+  const api = client(async (_url, init) => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => 'req-ext-abort' },
+      text: () =>
+        new Promise((resolve, reject) => {
+          const onAbort = () => {
+            if (bodyTimer) clearTimeout(bodyTimer);
+            const abortErr = new Error('Aborted');
+            abortErr.name = 'AbortError';
+            reject(abortErr);
+          };
+          init.signal.addEventListener('abort', onAbort, { once: true });
+          bodyTimer = setTimeout(() => resolve(JSON.stringify(mock)), 300);
+        }),
+    };
+  });
+
+  const abortTimer = setTimeout(() => externalController.abort(), 30);
+  try {
+    await assert.rejects(
+      api.fetchEstimate(input, { signal: externalController.signal, timeoutMs: 500 }),
+      (err) => err.name === 'AbortError'
+    );
+  } finally {
+    clearTimeout(abortTimer);
+    if (bodyTimer) clearTimeout(bodyTimer);
+  }
 });

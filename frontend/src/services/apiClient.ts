@@ -25,6 +25,8 @@ export interface FetchEstimateOptions {
   signal?: AbortSignal;
   /** When false, connectivity failures throw ApiError(0, 'NETWORK_ERROR') instead of fixed demo mock. */
   allowOfflineMock?: boolean;
+  /** Full end-to-end request timeout (headers + complete body read/parse) in ms. Default: 6000 ms. */
+  timeoutMs?: number;
 }
 
 export class ApiError extends Error {
@@ -37,7 +39,22 @@ export class ApiError extends Error {
   ) {
     super(message);
     this.name = 'ApiError';
+    Object.setPrototypeOf(this, ApiError.prototype);
   }
+}
+
+class RequestTimeoutError extends Error {
+  constructor(message = 'Request timed out') {
+    super(message);
+    this.name = 'TimeoutError';
+    Object.setPrototypeOf(this, RequestTimeoutError.prototype);
+  }
+}
+
+function createAbortError(): Error {
+  const err = new Error('Request cancelled');
+  err.name = 'AbortError';
+  return err;
 }
 
 let cachedAssumptions: AssumptionsResponse | null = null;
@@ -54,73 +71,145 @@ function readHeader(res: Response, name: string): string | undefined {
   return headers.get(name) ?? undefined;
 }
 
-async function fetchWithTimeout(
-  url: string,
-  init?: RequestInit,
-  externalSignal?: AbortSignal
-): Promise<Response> {
-  const controller = new AbortController();
-  const onExternalAbort = () => controller.abort();
+async function readJsonBody<T>(res: Response): Promise<T> {
+  const responseLike = res as {
+    text?: () => Promise<string>;
+    json?: () => Promise<unknown>;
+  };
+  if (typeof responseLike.text === 'function') {
+    const rawText = await responseLike.text();
+    return JSON.parse(rawText) as T;
+  }
+  if (typeof responseLike.json === 'function') {
+    return (await responseLike.json()) as T;
+  }
+  throw new Error('Response body reader unavailable');
+}
 
-  if (externalSignal) {
-    if (externalSignal.aborted) {
-      controller.abort();
-    } else {
-      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
-    }
+/**
+ * Wraps the ENTIRE request lifecycle — `fetch(...)` headers AND full body read/parse —
+ * under a single AbortController timeout. `clearTimeout` and external signal listener
+ * removal happen ONLY in `finally` after body completion or error/timeout/abort.
+ */
+async function withFullRequestTimeout<T>(
+  operation: (signal: AbortSignal) => Promise<T>,
+  externalSignal?: AbortSignal,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS
+): Promise<T> {
+  if (externalSignal?.aborted) {
+    throw createAbortError();
   }
 
-  const timeoutId = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
+  const controller = new AbortController();
+  let timedOut = false;
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  let onExternalAbort: (() => void) | null = null;
+
+  const racers: Array<Promise<T>> = [];
+
+  const timeoutPromise = new Promise<T>((_resolve, reject) => {
+    timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+      reject(new RequestTimeoutError());
+    }, timeoutMs);
+  });
+  racers.push(timeoutPromise);
+
+  if (externalSignal) {
+    const abortPromise = new Promise<T>((_resolve, reject) => {
+      onExternalAbort = () => {
+        controller.abort();
+        reject(createAbortError());
+      };
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    });
+    racers.push(abortPromise);
+  }
+
+  const opPromise = Promise.resolve().then(() => operation(controller.signal));
+  // Prevent unhandled rejection if timeout/external abort wins before the underlying stream settles
+  opPromise.catch(() => undefined);
+  racers.push(opPromise);
+
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    return await Promise.race(racers);
+  } catch (err) {
+    if (timedOut) {
+      throw new RequestTimeoutError();
+    }
+    if (externalSignal?.aborted) {
+      throw createAbortError();
+    }
+    throw err;
   } finally {
-    clearTimeout(timeoutId);
-    if (externalSignal) {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+    }
+    if (externalSignal && onExternalAbort) {
       externalSignal.removeEventListener('abort', onExternalAbort);
     }
   }
 }
 
-export async function checkApiHealth(signal?: AbortSignal): Promise<HealthResponse | null> {
+export async function checkApiHealth(
+  signal?: AbortSignal,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS
+): Promise<HealthResponse | null> {
   try {
-    const res = await fetchWithTimeout(`${API_BASE_URL}/health`, undefined, signal);
-    if (res.ok) {
-      return (await res.json()) as HealthResponse;
-    }
-    if (res.status === 404) {
-      const legacy = await fetchWithTimeout(`${API_BASE_URL}/api/v1/health`, undefined, signal);
-      return legacy.ok ? ((await legacy.json()) as HealthResponse) : null;
-    }
-    return null;
+    return await withFullRequestTimeout(
+      async (reqSignal) => {
+        const res = await fetch(`${API_BASE_URL}/health`, { signal: reqSignal });
+        if (res.ok) {
+          return await readJsonBody<HealthResponse>(res);
+        }
+        if (res.status === 404) {
+          const legacy = await fetch(`${API_BASE_URL}/api/v1/health`, { signal: reqSignal });
+          return legacy.ok ? await readJsonBody<HealthResponse>(legacy) : null;
+        }
+        return null;
+      },
+      signal,
+      timeoutMs
+    );
   } catch {
     return null;
   }
 }
 
-export async function fetchAssumptions(signal?: AbortSignal): Promise<AssumptionsResponse | null> {
+export async function fetchAssumptions(
+  signal?: AbortSignal,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS
+): Promise<AssumptionsResponse | null> {
   try {
     const headers: Record<string, string> = {};
     if (cachedAssumptions && cachedAssumptionsEtag) {
       headers['If-None-Match'] = cachedAssumptionsEtag;
     }
-    const res = await fetchWithTimeout(
-      `${API_BASE_URL}/api/v1/assumptions`,
-      Object.keys(headers).length > 0 ? { headers } : undefined,
-      signal
+
+    return await withFullRequestTimeout(
+      async (reqSignal) => {
+        const res = await fetch(`${API_BASE_URL}/api/v1/assumptions`, {
+          ...(Object.keys(headers).length > 0 ? { headers } : {}),
+          signal: reqSignal,
+        });
+
+        if (res.status === 304 && cachedAssumptions) {
+          return cachedAssumptions;
+        }
+        if (!res.ok) {
+          return cachedAssumptions;
+        }
+
+        const data = await readJsonBody<AssumptionsResponse>(res);
+        const etag = readHeader(res, 'etag');
+        cachedAssumptions = data;
+        cachedAssumptionsEtag = etag ?? null;
+        return data;
+      },
+      signal,
+      timeoutMs
     );
-
-    if (res.status === 304 && cachedAssumptions) {
-      return cachedAssumptions;
-    }
-    if (!res.ok) {
-      return cachedAssumptions;
-    }
-
-    const data = (await res.json()) as AssumptionsResponse;
-    const etag = readHeader(res, 'etag');
-    cachedAssumptions = data;
-    cachedAssumptionsEtag = etag ?? null;
-    return data;
   } catch {
     return cachedAssumptions;
   }
@@ -147,24 +236,80 @@ export async function fetchEstimate(
   options?: FetchEstimateOptions
 ): Promise<EstimateFetchResult> {
   const startedAt = Date.now();
-  let res: Response;
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  let receivedHeaders = false;
+  let headerRequestId: string | undefined;
 
   try {
-    res = await fetchWithTimeout(
-      `${API_BASE_URL}/api/v1/estimate`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
+    return await withFullRequestTimeout(
+      async (reqSignal) => {
+        const res = await fetch(`${API_BASE_URL}/api/v1/estimate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(input),
+          signal: reqSignal,
+        });
+
+        receivedHeaders = true;
+        headerRequestId = readHeader(res, 'x-request-id');
+
+        if (!res.ok) {
+          const envelope = await readJsonBody<ApiErrorEnvelope>(res).catch(() => null);
+          const requestId = envelope?.error?.request_id || headerRequestId;
+          throw new ApiError(
+            res.status,
+            envelope?.error?.code || 'HTTP_ERROR',
+            mapHttpErrorMessage(res.status),
+            envelope?.error?.details || [],
+            requestId
+          );
+        }
+
+        let data: EstimateOutput;
+        try {
+          data = await readJsonBody<EstimateOutput>(res);
+        } catch (parseErr) {
+          if (reqSignal.aborted) {
+            throw parseErr;
+          }
+          throw new ApiError(
+            res.status,
+            'INVALID_RESPONSE',
+            'La API devolvió una respuesta inválida.',
+            [],
+            headerRequestId
+          );
+        }
+
+        return {
+          data,
+          mode: 'live',
+          requestId: headerRequestId,
+          latencyMs: Math.max(0, Date.now() - startedAt),
+        };
       },
-      options?.signal
+      options?.signal,
+      timeoutMs
     );
   } catch (err) {
-    if (options?.signal?.aborted) {
-      const abortErr = new Error('Request cancelled');
-      abortErr.name = 'AbortError';
-      throw abortErr;
+    if (err instanceof ApiError || (err instanceof Error && err.name === 'ApiError')) {
+      throw err;
     }
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw err;
+    }
+    if (err instanceof Error && err.name === 'TimeoutError') {
+      throw new ApiError(
+        0,
+        'TIMEOUT_ERROR',
+        receivedHeaders
+          ? 'Se agotó el tiempo de espera al leer la respuesta completa de la API.'
+          : 'Se agotó el tiempo de espera al conectar con la API.',
+        [],
+        headerRequestId
+      );
+    }
+
     if (options?.allowOfflineMock === false) {
       throw new ApiError(
         0,
@@ -172,44 +317,12 @@ export async function fetchEstimate(
         'No se pudo conectar con la API o se agotó el tiempo de espera.'
       );
     }
-    void err;
+
     return {
       data: estimateMock as EstimateOutput,
       mode: 'mock_fallback',
       notice:
         'No se pudo conectar con la API o se agotó el tiempo de espera. Se muestra un ejemplo fijo, no una estimación de tu consulta.',
     };
-  }
-
-  const headerRequestId = readHeader(res, 'x-request-id');
-
-  if (!res.ok) {
-    const envelope = (await res.json().catch(() => null)) as ApiErrorEnvelope | null;
-    const requestId = envelope?.error?.request_id || headerRequestId;
-    throw new ApiError(
-      res.status,
-      envelope?.error?.code || 'HTTP_ERROR',
-      mapHttpErrorMessage(res.status),
-      envelope?.error?.details || [],
-      requestId
-    );
-  }
-
-  try {
-    const data = (await res.json()) as EstimateOutput;
-    return {
-      data,
-      mode: 'live',
-      requestId: headerRequestId,
-      latencyMs: Math.max(0, Date.now() - startedAt),
-    };
-  } catch {
-    throw new ApiError(
-      res.status,
-      'INVALID_RESPONSE',
-      'La API devolvió una respuesta inválida.',
-      [],
-      headerRequestId
-    );
   }
 }
