@@ -29,7 +29,11 @@ body {
 
 .marcus-skip-link:focus { transform: translateY(0); }
 .marcus-header { box-shadow: 0 8px 28px -24px rgba(0, 0, 0, .6); }
+.marcus-brand-group, .marcus-nav, .marcus-panel { max-width: 100%; }
+.marcus-header-layout > *, .marcus-presets > * { min-width: 0; }
+.marcus-privacy { white-space: normal; }
 .marcus-panel { border-top: 2px solid var(--accent-recovery-strong); }
+.marcus-panel form, .marcus-panel form > div, .marcus-panel input { min-width: 0; max-width: 100%; }
 .marcus-panel fieldset { min-width: 0; }
 .marcus-radio { cursor: pointer; }
 .marcus-radio:focus-within,
@@ -42,9 +46,12 @@ body {
 }
 .marcus-panel input[aria-invalid="true"] { border-color: var(--accent-loss); }
 
-@media (max-width: 639px) {
+@media (max-width: 1023px) {
   .marcus-header nav { order: 3; width: 100%; }
   .marcus-header nav button { flex: 1; padding-inline: .45rem; }
+}
+
+@media (max-width: 639px) {
   .marcus-panel { padding: 1rem; }
 }
 

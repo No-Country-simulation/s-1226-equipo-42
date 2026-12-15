@@ -133,9 +133,9 @@ function App() {
           backgroundColor: 'var(--bg-header)',
         }}
       >
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-2.5">
+        <div className="marcus-header-layout mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="marcus-brand-group flex min-w-0 flex-wrap items-center gap-3">
+            <div className="flex min-w-0 items-center gap-2.5">
               <div
                 className="flex h-9 w-9 items-center justify-center rounded-lg border"
                 style={{
@@ -146,7 +146,7 @@ function App() {
               >
                 <Server className="h-5 w-5" aria-hidden="true" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <h1 className="text-sm font-bold tracking-tight sm:text-base">
                   Stranded Capacity Calculator
                 </h1>
@@ -157,7 +157,7 @@ function App() {
             </div>
 
             <span
-              className="hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium md:inline-flex"
+              className="marcus-privacy hidden min-w-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium md:inline-flex"
               style={{
                 borderColor: 'var(--accent-recovery-border)',
                 backgroundColor: 'var(--accent-recovery-soft)',
@@ -172,7 +172,7 @@ function App() {
           {/* Primary Navigation Tabs */}
           <nav
             aria-label="Vistas principales"
-            className="inline-flex rounded-lg border p-0.5 text-xs"
+            className="marcus-nav inline-flex min-w-0 rounded-lg border p-0.5 text-xs"
             style={{
               borderColor: 'var(--border-subtle)',
               backgroundColor: 'var(--surface-subtle)',
@@ -269,7 +269,7 @@ function App() {
             ================================================================== */}
         <aside
           aria-labelledby="inputs-title"
-          className="marcus-panel ns-card h-fit p-5 lg:sticky lg:top-20 lg:col-span-3"
+          className="marcus-panel ns-card min-w-0 h-fit p-5 lg:sticky lg:top-20 lg:col-span-3"
           style={{ backgroundColor: 'var(--bg-sidebar)' }}
         >
           <h2 id="inputs-title" tabIndex={-1} className="text-base font-semibold text-[var(--text-primary)]">
@@ -280,7 +280,7 @@ function App() {
           </p>
 
           {/* Quick MW Presets */}
-          <div className="mt-4 grid grid-cols-3 gap-2" role="group" aria-label="Presets de capacidad">
+          <div className="marcus-presets mt-4 grid grid-cols-3 gap-2" role="group" aria-label="Presets de capacidad">
             {PRESET_MW_VALUES.map((preset) => {
               const isSelected = Number(facility) === preset;
               return (
@@ -362,7 +362,7 @@ function App() {
                   {formatNumber(sliderUtil, 1)}%
                 </span>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex min-w-0 items-center gap-3">
                 <input
                   type="range"
                   min="0"
@@ -371,7 +371,7 @@ function App() {
                   aria-label="Ajustar utilización actual en porcentaje"
                   value={sliderUtil}
                   onChange={(e) => setUtilization(e.target.value)}
-                  className="w-full cursor-pointer accent-[var(--accent-recovery-strong)]"
+                  className="min-w-0 w-full cursor-pointer accent-[var(--accent-recovery-strong)]"
                 />
                 <input
                   id="utilization"
