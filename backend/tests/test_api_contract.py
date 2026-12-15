@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from pathlib import Path
@@ -10,6 +11,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.api.main import create_app
+from backend.core.constants import MODEL_VERSION
+from backend.core.loader import JsonBenchmarkLoader, default_benchmarks_path
+from backend.core.schemas import DATASET_VERSION_PATTERN
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 API_CONTRACT_PATH = REPO_ROOT / "docs" / "API_CONTRACT.md"
@@ -37,26 +41,54 @@ def client() -> TestClient:
 
 @pytest.mark.parametrize("health_path", ["/health", "/api/v1/health"])
 def test_health_endpoint_contract(client: TestClient, health_path: str) -> None:
+    expected_dataset = JsonBenchmarkLoader(default_benchmarks_path()).load()
     resp = client.get(health_path)
     assert resp.status_code == 200
     assert "X-Request-ID" in resp.headers
 
     body = resp.json()
+    assert re.fullmatch(DATASET_VERSION_PATTERN, body["dataset_version"])
     assert body == {
         "status": "ok",
-        "model_version": "0.1.0",
-        "dataset_version": "0.1.0-seed",
-        "dataset_status": "preliminary_seed",
-        "assumptions_loaded": 10,
+        "model_version": MODEL_VERSION,
+        "dataset_version": expected_dataset.metadata.dataset_version,
+        "dataset_status": expected_dataset.metadata.status,
+        "assumptions_loaded": len(expected_dataset.assumptions),
     }
 
 
+def test_dataset_version_traceability_across_all_endpoints(client: TestClient) -> None:
+    loaded = JsonBenchmarkLoader(default_benchmarks_path()).load()
+    expected_version = loaded.metadata.dataset_version
+    assert re.fullmatch(DATASET_VERSION_PATTERN, expected_version)
+
+    root_health = client.get("/health").json()
+    v1_health = client.get("/api/v1/health").json()
+    assumptions = client.get("/api/v1/assumptions").json()
+    estimate = client.post(
+        "/api/v1/estimate",
+        json={"facility_mw": 20.0, "current_utilization_pct": 55.0, "cooling_type": "air-cooled"},
+    ).json()
+
+    assert root_health["dataset_version"] == expected_version
+    assert v1_health["dataset_version"] == expected_version
+    assert assumptions["metadata"]["dataset_version"] == expected_version
+    assert estimate["dataset_version"] == expected_version
+
+
 def test_assumptions_endpoint_etag_and_304_not_modified(client: TestClient) -> None:
+    loaded = JsonBenchmarkLoader(default_benchmarks_path()).load()
+    expected_version = loaded.metadata.dataset_version
     first = client.get("/api/v1/assumptions")
     assert first.status_code == 200
     etag = first.headers.get("ETag")
-    assert etag and etag.startswith('"0.1.0-seed-') and etag.endswith('"')
+    assert etag and etag.startswith(f'"{expected_version}-') and etag.endswith('"')
     assert first.headers["Cache-Control"] == "public, max-age=300"
+
+    # Deterministic across consecutive GETs without If-None-Match
+    repeat = client.get("/api/v1/assumptions")
+    assert repeat.status_code == 200
+    assert repeat.headers["ETag"] == etag
 
     second = client.get("/api/v1/assumptions", headers={"If-None-Match": etag})
     assert second.status_code == 304
@@ -69,13 +101,15 @@ def test_assumptions_endpoint_etag_and_304_not_modified(client: TestClient) -> N
 
 
 def test_assumptions_endpoint_contract(client: TestClient) -> None:
+    expected_dataset = JsonBenchmarkLoader(default_benchmarks_path()).load()
     resp = client.get("/api/v1/assumptions")
     assert resp.status_code == 200
     body = resp.json()
 
-    assert body["metadata"]["dataset_version"] == "0.1.0-seed"
-    assert body["metadata"]["status"] == "preliminary_seed"
-    assert len(body["assumptions"]) == 10
+    assert re.fullmatch(DATASET_VERSION_PATTERN, body["metadata"]["dataset_version"])
+    assert body["metadata"]["dataset_version"] == expected_dataset.metadata.dataset_version
+    assert body["metadata"]["status"] == expected_dataset.metadata.status
+    assert len(body["assumptions"]) == len(expected_dataset.assumptions)
 
     required_fields = {
         "id",
@@ -159,3 +193,77 @@ def test_estimate_validation_error_422_is_clean_and_private(
     assert "secret-cooling-xyz" not in raw_text
     assert "-12.345" not in raw_text
     assert "120.99" not in raw_text
+
+
+def test_assumptions_api_exposes_pr3_metadata_and_etag_changes_on_metadata_edit(
+    tmp_path: Path,
+) -> None:
+    base = json.loads(default_benchmarks_path().read_text(encoding="utf-8"))
+    base["metadata"]["dataset_version"] = "0.2.0-audit-test"
+    base["metadata"]["reference_region"] = "North America / United States"
+    base["metadata"]["methodology_notes"] = "Public benchmarks aligned with DEC-01..DEC-08."
+    base["metadata"]["global_limitations"] = "US market asking rates and simulated PUE."
+    base["metadata"]["reference_year"] = 2025
+    base["metadata"]["base_currency"] = "USD"
+
+    for item in base["assumptions"]:
+        item["region"] = "United States"
+        item["confidence"] = "medium"
+        item["reference_period"] = "2025"
+        item["source_year"] = 2025
+        item["source_type"] = "team_assumption" if item["id"] == "ASM-009" else "external_source"
+        if item["id"] == "ASM-009":
+            item["confidence"] = "low"
+
+    path_v1 = tmp_path / "benchmarks_v1.json"
+    path_v1.write_text(json.dumps(base), encoding="utf-8")
+
+    # Variant 2: change ONLY a limitation string (same numbers and dataset_version)
+    edited_lim = copy.deepcopy(base)
+    edited_lim["assumptions"][0]["limitations"] = "Updated limitation note for ETag check."
+    path_v2 = tmp_path / "benchmarks_v2.json"
+    path_v2.write_text(json.dumps(edited_lim), encoding="utf-8")
+
+    # Variant 3: change ONLY confidence level (same numbers and dataset_version)
+    edited_conf = copy.deepcopy(base)
+    edited_conf["assumptions"][0]["confidence"] = "high"
+    path_v3 = tmp_path / "benchmarks_v3.json"
+    path_v3.write_text(json.dumps(edited_conf), encoding="utf-8")
+
+    app_v1 = create_app(benchmark_repo=JsonBenchmarkLoader(path_v1), rate_limit_enabled=False)
+    with TestClient(app_v1) as client_v1:
+        health_v1 = client_v1.get("/health").json()
+        assert health_v1["dataset_version"] == "0.2.0-audit-test"
+
+        resp_v1 = client_v1.get("/api/v1/assumptions")
+        assert resp_v1.status_code == 200
+        etag_v1 = resp_v1.headers["ETag"]
+        body_v1 = resp_v1.json()
+        assert body_v1["metadata"]["reference_region"] == "North America / United States"
+        assert body_v1["metadata"]["methodology_notes"].startswith("Public benchmarks")
+        assert body_v1["metadata"]["global_limitations"].startswith("US market")
+
+        by_id = {item["id"]: item for item in body_v1["assumptions"]}
+        assert by_id["ASM-001"]["region"] == "United States"
+        assert by_id["ASM-001"]["source_type"] == "external_source"
+        assert by_id["ASM-001"]["reference_period"] == "2025"
+        assert by_id["ASM-001"]["source_year"] == 2025
+        assert by_id["ASM-009"]["source_type"] == "team_assumption"
+        assert by_id["ASM-009"]["confidence"] == "low"
+
+        # 304 Not Modified still works with enriched ETag
+        not_mod = client_v1.get("/api/v1/assumptions", headers={"If-None-Match": etag_v1})
+        assert not_mod.status_code == 304
+        assert not_mod.content == b""
+
+    app_v2 = create_app(benchmark_repo=JsonBenchmarkLoader(path_v2), rate_limit_enabled=False)
+    with TestClient(app_v2) as client_v2:
+        etag_v2 = client_v2.get("/api/v1/assumptions").headers["ETag"]
+
+    app_v3 = create_app(benchmark_repo=JsonBenchmarkLoader(path_v3), rate_limit_enabled=False)
+    with TestClient(app_v3) as client_v3:
+        etag_v3 = client_v3.get("/api/v1/assumptions").headers["ETag"]
+
+    assert etag_v1 != etag_v2
+    assert etag_v1 != etag_v3
+    assert etag_v2 != etag_v3

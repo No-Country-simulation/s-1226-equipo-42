@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,7 @@ from backend.core.loader import (
     default_benchmarks_path,
     validate_rnf4_spread,
 )
-from backend.core.schemas import RangeValue
+from backend.core.schemas import DATASET_VERSION_PATTERN, RangeValue
 
 
 def _read_seed_raw() -> dict:
@@ -25,6 +26,7 @@ def _read_seed_raw() -> dict:
 
 
 def test_load_default_benchmarks_cache_and_immutability() -> None:
+    raw = _read_seed_raw()
     loader = JsonBenchmarkLoader(default_benchmarks_path())
     assert loader.file_path == default_benchmarks_path()
 
@@ -32,11 +34,17 @@ def test_load_default_benchmarks_cache_and_immutability() -> None:
     second = loader.load()
 
     assert first is second
-    assert first.metadata.dataset_version == "0.1.0-seed"
-    assert first.metadata.status == "preliminary_seed"
-    assert len(first.assumptions) == 10
-    assert all(item.status == "preliminary_seed" for item in first.assumptions)
-    assert all(item.confidence == "preliminary" for item in first.assumptions)
+    assert re.fullmatch(DATASET_VERSION_PATTERN, first.metadata.dataset_version)
+    assert first.metadata.dataset_version == raw["metadata"]["dataset_version"]
+    assert first.metadata.status == raw["metadata"]["status"]
+    assert first.metadata.status in ("preliminary_seed", "audited")
+    assert len(first.assumptions) == len(raw["assumptions"])
+    assert len(first.assumptions) >= 10
+    assert all(item.status in ("preliminary_seed", "audited") for item in first.assumptions)
+    assert all(
+        item.confidence in ("preliminary", "low", "medium", "high")
+        for item in first.assumptions
+    )
 
     # Frozen models cannot be mutated in memory across requests
     with pytest.raises(ValidationError):
@@ -47,7 +55,7 @@ def test_load_default_benchmarks_cache_and_immutability() -> None:
     with pytest.raises(ValidationError):
         rv.central = 5.0  # type: ignore[misc]
 
-    # RNF4 spread gate passes on v0.1.0-seed
+    # RNF4 spread gate passes on loaded default dataset
     validate_rnf4_spread(first, max_spread_ratio=MAX_RNF4_SPREAD_RATIO)
 
     reloaded = loader.reload()
@@ -160,3 +168,75 @@ def test_get_by_variable_unknown_raises_key_error() -> None:
     dataset = JsonBenchmarkLoader(default_benchmarks_path()).load()
     with pytest.raises(KeyError):
         dataset.get_by_variable("non_existent_var")
+
+
+def test_load_enriched_pr3_metadata_and_region_alias(tmp_path: Path) -> None:
+    data = copy.deepcopy(_read_seed_raw())
+    data["metadata"]["dataset_version"] = "0.2.0-candidates"
+    # Verify `region` alias maps cleanly to `reference_region`
+    data["metadata"]["region"] = "North America / United States"
+    data["metadata"]["methodology_notes"] = "DEC-01..DEC-08 public benchmark methodology."
+    data["metadata"]["global_limitations"] = "Market asking rates; regional electricity spread."
+    data["metadata"]["reference_year"] = 2025
+    data["metadata"]["base_currency"] = "USD"
+
+    for item in data["assumptions"]:
+        item["region"] = "United States"
+        item["confidence"] = "medium"
+        item["reference_period"] = "2025"
+        item["source_year"] = 2025
+        item["source_type"] = "team_assumption" if item["id"] == "ASM-009" else "external_source"
+        if item["id"] == "ASM-007":
+            item["confidence"] = "high"
+            item["source_type"] = "mixed"
+        if item["id"] == "ASM-009":
+            item["confidence"] = "low"
+
+    enriched_file = tmp_path / "benchmarks_020_like.json"
+    enriched_file.write_text(json.dumps(data), encoding="utf-8")
+
+    dataset = JsonBenchmarkLoader(enriched_file).load()
+    assert dataset.metadata.dataset_version == "0.2.0-candidates"
+    assert dataset.metadata.reference_region == "North America / United States"
+    assert dataset.metadata.methodology_notes == "DEC-01..DEC-08 public benchmark methodology."
+    assert (
+        dataset.metadata.global_limitations == "Market asking rates; regional electricity spread."
+    )
+    assert dataset.metadata.reference_year == 2025
+    assert dataset.metadata.base_currency == "USD"
+
+    asm_007 = dataset.get_by_variable("electricity_cost_kwh")
+    asm_009 = dataset.get_by_variable("recoverable_share_pct")
+    assert asm_007.region == "United States"
+    assert asm_007.confidence == "high"
+    assert asm_007.source_type == "mixed"
+    assert asm_007.reference_period == "2025"
+    assert asm_007.source_year == 2025
+    assert asm_009.confidence == "low"
+    assert asm_009.source_type == "team_assumption"
+
+
+@pytest.mark.parametrize(
+    ("mutate_field", "bad_value"),
+    [
+        ("confidence", "very_high"),
+        ("source_type", "unverified_guess"),
+        ("dataset_version", "v0.2-invalid"),
+    ],
+)
+def test_reject_invalid_pr3_metadata_values(
+    tmp_path: Path,
+    mutate_field: str,
+    bad_value: str,
+) -> None:
+    data = copy.deepcopy(_read_seed_raw())
+    if mutate_field == "dataset_version":
+        data["metadata"]["dataset_version"] = bad_value
+    else:
+        data["assumptions"][0][mutate_field] = bad_value
+
+    bad_file = tmp_path / f"bad_{mutate_field}.json"
+    bad_file.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(BenchmarkLoadError, match="validation failed"):
+        JsonBenchmarkLoader(bad_file).load()
