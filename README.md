@@ -19,14 +19,15 @@ Calculadora web pública y motor cuantitativo auditable para estimar la **strand
 ```text
 .
 ├── .github/workflows/            # CI (tests/build) + auto-deploy de dev a staging
-├── data/                         # Benchmarks públicos desacoplados (DA-03) — Cami
-├── research/                     # Notebooks exploratorios y validación de orden de magnitud — Cami
+├── data/                         # Benchmarks públicos desacoplados (DA-03)
+├── research/                     # Notebooks exploratorios y validación de orden de magnitud
 ├── backend/
-│   ├── core/                     # Motor cuantitativo determinístico, finanzas y sensibilidad OAT — Maxi
-│   ├── api/                      # FastAPI stateless, SlowAPI (120/min), logging privacy-safe — Caleb
+│   ├── core/                     # Motor cuantitativo determinístico, finanzas y sensibilidad OAT
+│   ├── api/                      # FastAPI stateless, SlowAPI (120/min), logging privacy-safe
+│   ├── scripts/                  # Validador CLI del dataset (validate_dataset.py)
 │   ├── tests/                    # Pytest + Hypothesis (invariantes EC-01) + contrato API (EC-02)
 │   └── Dockerfile                # Build multi-stage non-root listo para Cloud Run / Render / Railway / OCI
-├── frontend/                     # React + Vite + TypeScript + Tailwind + Recharts — Marcus & Maxi
+├── frontend/                     # React + Vite + TypeScript + Tailwind + Recharts
 ├── infra/                        # Deploy: compose OCI, NGINX, env de producción y deploy-vm.sh
 └── docs/                         # Contrato API (RF10), ADRs (DA-01..DA-05), Supuestos (RF8), Despliegue, Contributing
 ```
@@ -77,7 +78,7 @@ uv pip install --python .venv\Scripts\python.exe -r backend\requirements.txt
 uv run uvicorn backend.api.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Documentación interactiva OpenAPI disponible en `http://localhost:8000/docs`.
+En desarrollo local, la documentación interactiva de OpenAPI está disponible por defecto en `http://localhost:8000/docs`. En staging y producción, `DOCS_ENABLED=false` deshabilita `/docs`, que devuelve `404`.
 
 ### 2. Frontend local (Git Bash)
 ```bash
@@ -99,6 +100,11 @@ docker compose --profile frontend up --build
 
 ---
 
+### Referencia rápida de verificación
+
+- **Frontend** — Ejecuta `npm test` desde `frontend/` después de instalar las dependencias.
+- **Dataset** — Ejecuta `python -m backend.scripts.validate_dataset --strict-audit` desde la raíz del repositorio con el entorno virtual activo. Esta auditoría aplica los criterios de aceptación de `S2-01` y puede fallar con el dataset preliminar.
+
 ## Endpoints Principales (`RF10`)
 
 | Método | Ruta | Descripción |
@@ -111,9 +117,11 @@ Ver especificación completa y ejemplos de payload en [`docs/API_CONTRACT.md`](d
 
 ---
 
-## Privacidad y Calidad (`ISO/IEC 25010:2023`)
+## Privacidad y Calidad
+
+El equipo utiliza ISO/IEC 25010:2023 como marco de referencia orientativo. Esto no implica certificación ni conformidad acreditada.
 - **Stateless (`DA-01` / `EC-02`):** Sin base de datos de usuarios ni persistencia de inputs.
-- **Logs Privacy-Safe (`RNF8`):** El middleware registra exclusivamente `trace_id`, `method`, `path`, `status_code` y `duration_ms`. Jamás imprime cuerpos de solicitud ni valores ingresados por el operador.
+- **Logs Privacy-Safe (`RNF8`):** El middleware registra exclusivamente `request_id`, `method`, `path`, `status_code` y `duration_ms`. Jamás imprime cuerpos de solicitud ni valores ingresados por el operador.
 - **Invariantes Matemáticas (`EC-01`):** Verificadas automáticamente con `Hypothesis` (`low <= central <= high`, `0 <= stranded_pct <= 100`, `0 <= stranded_mw <= facility_mw`, `recoverable <= loss`, determinismo `RNF5`).
 
 ---
@@ -126,4 +134,5 @@ Ver especificación completa y ejemplos de payload en [`docs/API_CONTRACT.md`](d
 | Cami | Data Science, Investigación y Validación de Supuestos |
 | Caleb | Backend, API REST, Infraestructura y Cloud |
 | Maxi | AI Engineering, Motor Cuantitativo, Calidad y Visualización |
-| Emmanuel Romero | Data Analyst |
+| Emmanuel Romero | Data Analyst · Verificación independiente de fuentes y supuestos |
+| Wido | Rol por confirmar |
