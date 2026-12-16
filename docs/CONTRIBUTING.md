@@ -43,3 +43,16 @@ git push -u origin feat/s2-01-audited-benchmarks
    - Cobertura `>= 80%` en `backend/core`.
    - Build limpio de TypeScript/Vite en `frontend/`.
 3. Nunca commitear archivos `.env`, tokens, claves ni datos confidenciales de operadores.
+
+### Checklist de revisión e integración
+
+Acuerdo de trabajo propuesto para el equipo. Consultar las reglas de GitHub para conocer los requisitos que se aplican automáticamente.
+
+- [ ] Abrir el PR hacia `dev`. Vincular la tarjeta y describir el alcance, los riesgos y cómo reproducir el cambio.
+- [ ] Registrar comandos, resultados y pruebas pendientes. Para cambios de interfaz, incluir tema, tamaño de pantalla y recorrido con teclado.
+- [ ] Comprobar conflictos con la base actualizada. Si los hay, resolverlos en la rama de trabajo con los responsables de los archivos y repetir las pruebas afectadas.
+- [ ] Si falla CI, revisar el primer paso fallido y adjuntar el enlace a la ejecución. Corregir la causa o documentar el incidente transitorio antes de reintentar. Esperar a que pasen los controles aplicables.
+- [ ] Para cambios de datos, separar la validación técnica de la aceptación por Datos. Registrar fuentes, rangos y limitaciones en S2-01 antes de dar por auditado el dataset inicial.
+- [ ] Pedir a otro integrante que revise la última versión. Integrar en `dev` tras su aprobación, con observaciones resueltas y sin conflictos.
+
+Para publicar, abrir un PR separado de `dev` a `main`. Documentar la versión candidata, las pruebas en staging, las limitaciones y el procedimiento de reversión. Confirmar la revisión independiente, los controles requeridos y la decisión de publicación del equipo antes de integrar.

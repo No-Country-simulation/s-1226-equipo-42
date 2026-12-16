@@ -35,7 +35,34 @@ body {
 .marcus-panel { border-top: 2px solid var(--accent-recovery-strong); }
 .marcus-panel form, .marcus-panel form > div, .marcus-panel input { min-width: 0; max-width: 100%; }
 .marcus-panel fieldset { min-width: 0; }
-.marcus-radio { cursor: pointer; }
+.marcus-cooling {
+  background-color: var(--surface-subtle);
+  border-color: var(--border-subtle);
+}
+.marcus-radio {
+  cursor: pointer;
+  color: var(--text-secondary);
+  border: 1px solid transparent;
+}
+.marcus-radio:has(input:checked) {
+  background-color: var(--accent-recovery-soft);
+  color: var(--accent-recovery);
+  border-color: var(--accent-recovery-border);
+}
+[data-theme="light"] .marcus-cooling { background-color: var(--surface-elevated); }
+[data-theme="light"] .marcus-radio {
+  background-color: var(--surface-subtle);
+  border-color: var(--border-strong);
+}
+[data-theme="light"] .marcus-radio:hover {
+  background-color: var(--color-slate-300);
+  color: var(--text-primary);
+}
+[data-theme="light"] .marcus-radio:has(input:checked) {
+  background-color: var(--text-primary);
+  border-color: var(--text-primary);
+  color: var(--text-on-accent);
+}
 .marcus-radio:focus-within,
 .marcus-header button:focus-visible,
 .marcus-panel button:focus-visible,
