@@ -1,8 +1,16 @@
 # Stranded Capacity Platform — Calculadora y Modelo de Estimación (No Country S12-26 · Equipo 42)
 
+[![CI de PR](https://github.com/No-Country-simulation/s-1226-equipo-42/actions/workflows/ci.yml/badge.svg?event=pull_request)](https://github.com/No-Country-simulation/s-1226-equipo-42/actions/workflows/ci.yml)
+[![E2E de backend en PR](https://github.com/No-Country-simulation/s-1226-equipo-42/actions/workflows/backend-e2e-proxy.yml/badge.svg?event=pull_request)](https://github.com/No-Country-simulation/s-1226-equipo-42/actions/workflows/backend-e2e-proxy.yml)
+[![Staging de dev](https://github.com/No-Country-simulation/s-1226-equipo-42/actions/workflows/deploy-dev.yml/badge.svg?branch=dev)](https://github.com/No-Country-simulation/s-1226-equipo-42/actions/workflows/deploy-dev.yml)
+
+[Contribuir](docs/CONTRIBUTING.md) · [Supuestos](docs/ASSUMPTIONS.md) · [Contrato de la API](docs/API_CONTRACT.md) · [Despliegue](docs/DEPLOYMENT.md)
+
 Calculadora web pública y motor cuantitativo auditable para estimar la **stranded capacity** en data centers —capacidad eléctrica e infraestructura pagada y encendida que no produce cómputo por descoordinación entre capas físicas y operativas— utilizando únicamente **supuestos públicos auditables** y ejecución **100% stateless** (sin persistir datos del operador).
 
-> **Estado actual del dataset:** `v0.1.0-seed` (`preliminary_seed`). Los parámetros iniciales en [`data/benchmarks.json`](data/benchmarks.json) permiten ejecutar, testear y validar la plataforma de punta a punta mientras el equipo de Datos finaliza la curación con fuentes primarias auditadas (`S2-01`).
+**MVP en desarrollo.** CI valida los PR a `dev` y `main`. E2E se ejecuta en PR que modifican el backend o su workflow. El despliegue de staging cubre cambios seleccionados del backend en `dev`. El frontend se despliega por separado.
+
+> **Estado actual del dataset:** `v0.1.0-seed` (`preliminary_seed`). Los parámetros iniciales en [`data/benchmarks.json`](data/benchmarks.json) permiten ejecutar, testear y validar la plataforma de punta a punta mientras el equipo de Datos finaliza la curación con fuentes primarias auditadas (`S2-01`). Las pruebas técnicas verifican la compatibilidad del archivo con el sistema. La aceptación de las fuentes y los rangos sigue pendiente de esa revisión.
 
 ---
 
@@ -11,14 +19,15 @@ Calculadora web pública y motor cuantitativo auditable para estimar la **strand
 ```text
 .
 ├── .github/workflows/            # CI (tests/build) + auto-deploy de dev a staging
-├── data/                         # Benchmarks públicos desacoplados (DA-03) — Cami
-├── research/                     # Notebooks exploratorios y validación de orden de magnitud — Cami
+├── data/                         # Benchmarks públicos desacoplados (DA-03)
+├── research/                     # Notebooks exploratorios y validación de orden de magnitud
 ├── backend/
-│   ├── core/                     # Motor cuantitativo determinístico, finanzas y sensibilidad OAT — Maxi
-│   ├── api/                      # FastAPI stateless, SlowAPI (120/min), logging privacy-safe — Caleb
+│   ├── core/                     # Motor cuantitativo determinístico, finanzas y sensibilidad OAT
+│   ├── api/                      # FastAPI stateless, SlowAPI (120/min), logging privacy-safe
+│   ├── scripts/                  # Validador CLI del dataset (validate_dataset.py)
 │   ├── tests/                    # Pytest + Hypothesis (invariantes EC-01) + contrato API (EC-02)
 │   └── Dockerfile                # Build multi-stage non-root listo para Cloud Run / Render / Railway / OCI
-├── frontend/                     # React + Vite + TypeScript + Tailwind + Recharts (Vercel) — Marcus & Maxi
+├── frontend/                     # React + Vite + TypeScript + Tailwind + Recharts
 ├── infra/                        # Deploy: compose OCI, NGINX, env de producción y deploy-vm.sh
 └── docs/                         # Contrato API (RF10), ADRs (DA-01..DA-05), Supuestos (RF8), Despliegue, Contributing
 ```
@@ -69,7 +78,7 @@ uv pip install --python .venv\Scripts\python.exe -r backend\requirements.txt
 uv run uvicorn backend.api.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Documentación interactiva OpenAPI disponible en `http://localhost:8000/docs`.
+En desarrollo local, la documentación interactiva de OpenAPI está disponible por defecto en `http://localhost:8000/docs`. En staging y producción, `DOCS_ENABLED=false` deshabilita `/docs`, que devuelve `404`.
 
 ### 2. Frontend local (Git Bash)
 ```bash
@@ -91,6 +100,11 @@ docker compose --profile frontend up --build
 
 ---
 
+### Referencia rápida de verificación
+
+- **Frontend** — Ejecuta `npm test` desde `frontend/` después de instalar las dependencias.
+- **Dataset** — Ejecuta `python -m backend.scripts.validate_dataset --strict-audit` desde la raíz del repositorio con el entorno virtual activo. Esta auditoría aplica los criterios de aceptación de `S2-01` y puede fallar con el dataset preliminar.
+
 ## Endpoints Principales (`RF10`)
 
 | Método | Ruta | Descripción |
@@ -103,15 +117,22 @@ Ver especificación completa y ejemplos de payload en [`docs/API_CONTRACT.md`](d
 
 ---
 
-## Privacidad y Calidad (`ISO/IEC 25010:2023`)
+## Privacidad y Calidad
+
+El equipo utiliza ISO/IEC 25010:2023 como marco de referencia orientativo. Esto no implica certificación ni conformidad acreditada.
 - **Stateless (`DA-01` / `EC-02`):** Sin base de datos de usuarios ni persistencia de inputs.
-- **Logs Privacy-Safe (`RNF8`):** El middleware registra exclusivamente `trace_id`, `method`, `path`, `status_code` y `duration_ms`. Jamás imprime cuerpos de solicitud ni valores ingresados por el operador.
+- **Logs Privacy-Safe (`RNF8`):** El middleware registra exclusivamente `request_id`, `method`, `path`, `status_code` y `duration_ms`. Jamás imprime cuerpos de solicitud ni valores ingresados por el operador.
 - **Invariantes Matemáticas (`EC-01`):** Verificadas automáticamente con `Hypothesis` (`low <= central <= high`, `0 <= stranded_pct <= 100`, `0 <= stranded_mw <= facility_mw`, `recoverable <= loss`, determinismo `RNF5`).
 
 ---
 
 ## Equipo 42 — División de Responsabilidades
-- **Cami (Data Science / Dominio & Demo):** `data/`, `research/`, `docs/ASSUMPTIONS.md`
-- **Caleb (Backend, API REST & Cloud):** `backend/api/`, `backend/Dockerfile`
-- **Maxi (AI Engineering, Motor Cuantitativo & Calidad):** `backend/core/`, `backend/tests/`, co-diseño `frontend/`
-- **Marcus (PM, Estrategia Comercial & Frontend):** `frontend/`, copy B2B, despliegue Vercel y coordinación
+
+| Integrante | Responsabilidad |
+|---|---|
+| Marcus Guedes | Project Management, Estrategia Comercial, Frontend y Accesibilidad |
+| Cami | Data Science, Investigación y Validación de Supuestos |
+| Caleb | Backend, API REST, Infraestructura y Cloud |
+| Maxi | AI Engineering, Motor Cuantitativo, Calidad y Visualización |
+| Emmanuel Romero | Data Analyst · Verificación independiente de fuentes y supuestos |
+| Wido | Rol por confirmar |
