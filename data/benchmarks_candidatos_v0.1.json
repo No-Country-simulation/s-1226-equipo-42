@@ -232,7 +232,7 @@
       "year": 2025,
       "type": "government_statistics",
       "url": "https://www.bls.gov/cpi/",
-      "note": "Promedios anuales: 2009 = 214,537 (FRED CUUS0000SA0, promedio de semestres); 2015 = 237,017; 2025 = 322,6 (tabla CPI-U de MIT con datos BLS)."
+      "note": "Promedios anuales: 2009 = 214,537 (FRED CUUS0000SA0, promedio de semestres); 2015 = 237,017; 2025 = 321,943 (BLS, serie CUUR0000SA0, promedio de los 11 meses publicados; octubre 2025 sin dato)."
     }
   ],
   "assumptions": [
@@ -521,9 +521,9 @@
       "variable": "remediation_cost_usd_per_mw",
       "cooling_type": null,
       "description": "Costo de implementar medidas de recuperacion (telemetria/DCIM, gestion de aire, rebalanceo termico) por MW de TI. Equivale a recovery_implementation_cost_per_mw (ASM-010) en data/benchmarks.json.",
-      "low": 1410000,
-      "central": 1681000,
-      "high": 2311000,
+      "low": 1407000,
+      "central": 1678000,
+      "high": 2306000,
       "unit": "USD/MW",
       "kind": "source",
       "source_ids": [

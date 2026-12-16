@@ -31,7 +31,7 @@ Estos son los valores que hoy lee el motor. Respetan las 10 variables del esquem
 | ASM-007 | electricity\_cost\_kwh | 0,0837 | 0,11 | 0,1387 | USD/kWh | EIA, Tabla 5.3 | Alta |
 | ASM-008 | annual\_infra\_cost\_per\_mw | 1.920.000 | 2.355.000 | 3.300.000 | USD/MW-año | CBRE (DEC-01) | Media |
 | ASM-009 | recoverable\_share\_pct | 30 | 50 | 70 | % | Supuesto; evidencia indirecta Microsoft Flex | Baja |
-| ASM-010 | recovery\_implementation\_cost\_per\_mw | 1.410.000 | 1.681.000 | 2.311.000 | USD/MW | DOE/LBNL: OSTI 982930 y evaluación LBNL Agency X (DEC-05), ajustado a USD 2025 con CPI-U (DEC-08) | Baja |
+| ASM-010 | recovery\_implementation\_cost\_per\_mw | 1.407.000 | 1.678.000 | 2.306.000 | USD/MW | DOE/LBNL: OSTI 982930 y evaluación LBNL Agency X (DEC-05), ajustado a USD 2025 con CPI-U (DEC-08) | Baja |
 
 ## Decisiones del 12/12
 
@@ -76,13 +76,13 @@ Los costos de los casos DOE/LBNL están en dólares de 2009 y 2015. Se llevaron 
 | --- | --- | --- |
 | 2009 | 214,537 | 1,50 |
 | 2015 | 237,017 | 1,36 |
-| 2025 | 322,6 | — |
+| 2025 | 321,943 (promedio de 11 meses: octubre 2025 sin dato) | — |
 
 | Escenario | Original (USD/MW) | Ajustado (USD 2025/MW) |
 | --- | --- | --- |
-| Bajo (OSTI 982930, 2009) | 937.000 | 1.410.000 |
-| Central (LBNL Agency X, 2015) | 1.235.000 | 1.681.000 |
-| Alto (LBNL Agency X, 2015) | 1.698.000 | 2.311.000 |
+| Bajo (OSTI 982930, 2009) | 937.000 | 1.407.000 |
+| Central (LBNL Agency X, 2015) | 1.235.000 | 1.678.000 |
+| Alto (LBNL Agency X, 2015) | 1.698.000 | 2.306.000 |
 
 Con estos valores, el tiempo de recuperación (20 MW, 62 %, aire) pasa de unos 4 / 10 / 30 meses a **5,9 / 14,0 / 40,7 meses**. El escenario alto (unos 3,4 años) queda en el rango de 1 a 3,3 años de los casos documentados por el DOE.
 
