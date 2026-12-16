@@ -1,8 +1,16 @@
 # Stranded Capacity Platform — Calculadora y Modelo de Estimación (No Country S12-26 · Equipo 42)
 
+[![CI de PR](https://github.com/No-Country-simulation/s-1226-equipo-42/actions/workflows/ci.yml/badge.svg?event=pull_request)](https://github.com/No-Country-simulation/s-1226-equipo-42/actions/workflows/ci.yml)
+[![E2E de backend en PR](https://github.com/No-Country-simulation/s-1226-equipo-42/actions/workflows/backend-e2e-proxy.yml/badge.svg?event=pull_request)](https://github.com/No-Country-simulation/s-1226-equipo-42/actions/workflows/backend-e2e-proxy.yml)
+[![Staging de dev](https://github.com/No-Country-simulation/s-1226-equipo-42/actions/workflows/deploy-dev.yml/badge.svg?branch=dev)](https://github.com/No-Country-simulation/s-1226-equipo-42/actions/workflows/deploy-dev.yml)
+
+[Contribuir](docs/CONTRIBUTING.md) · [Supuestos](docs/ASSUMPTIONS.md) · [Contrato de la API](docs/API_CONTRACT.md) · [Despliegue](docs/DEPLOYMENT.md)
+
 Calculadora web pública y motor cuantitativo auditable para estimar la **stranded capacity** en data centers —capacidad eléctrica e infraestructura pagada y encendida que no produce cómputo por descoordinación entre capas físicas y operativas— utilizando únicamente **supuestos públicos auditables** y ejecución **100% stateless** (sin persistir datos del operador).
 
-> **Estado actual del dataset:** `v0.1.0-seed` (`preliminary_seed`). Los parámetros iniciales en [`data/benchmarks.json`](data/benchmarks.json) permiten ejecutar, testear y validar la plataforma de punta a punta mientras el equipo de Datos finaliza la curación con fuentes primarias auditadas (`S2-01`).
+**MVP en desarrollo.** CI valida los PR a `dev` y `main`. E2E se ejecuta en PR que modifican el backend o su workflow. El despliegue de staging cubre cambios seleccionados del backend en `dev`. El frontend se despliega por separado.
+
+> **Estado actual del dataset:** `v0.1.0-seed` (`preliminary_seed`). Los parámetros iniciales en [`data/benchmarks.json`](data/benchmarks.json) permiten ejecutar, testear y validar la plataforma de punta a punta mientras el equipo de Datos finaliza la curación con fuentes primarias auditadas (`S2-01`). Las pruebas técnicas verifican la compatibilidad del archivo con el sistema. La aceptación de las fuentes y los rangos sigue pendiente de esa revisión.
 
 ---
 
@@ -18,7 +26,7 @@ Calculadora web pública y motor cuantitativo auditable para estimar la **strand
 │   ├── api/                      # FastAPI stateless, SlowAPI (120/min), logging privacy-safe — Caleb
 │   ├── tests/                    # Pytest + Hypothesis (invariantes EC-01) + contrato API (EC-02)
 │   └── Dockerfile                # Build multi-stage non-root listo para Cloud Run / Render / Railway / OCI
-├── frontend/                     # React + Vite + TypeScript + Tailwind + Recharts (Vercel) — Marcus & Maxi
+├── frontend/                     # React + Vite + TypeScript + Tailwind + Recharts — Marcus & Maxi
 ├── infra/                        # Deploy: compose OCI, NGINX, env de producción y deploy-vm.sh
 └── docs/                         # Contrato API (RF10), ADRs (DA-01..DA-05), Supuestos (RF8), Despliegue, Contributing
 ```
@@ -111,7 +119,11 @@ Ver especificación completa y ejemplos de payload en [`docs/API_CONTRACT.md`](d
 ---
 
 ## Equipo 42 — División de Responsabilidades
-- **Cami (Data Science / Dominio & Demo):** `data/`, `research/`, `docs/ASSUMPTIONS.md`
-- **Caleb (Backend, API REST & Cloud):** `backend/api/`, `backend/Dockerfile`
-- **Maxi (AI Engineering, Motor Cuantitativo & Calidad):** `backend/core/`, `backend/tests/`, co-diseño `frontend/`
-- **Marcus (PM, Estrategia Comercial & Frontend):** `frontend/`, copy B2B, despliegue Vercel y coordinación
+
+| Integrante | Responsabilidad |
+|---|---|
+| Marcus Guedes | Project Management, Estrategia Comercial, Frontend y Accesibilidad |
+| Cami | Data Science, Investigación y Validación de Supuestos |
+| Caleb | Backend, API REST, Infraestructura y Cloud |
+| Maxi | AI Engineering, Motor Cuantitativo, Calidad y Visualización |
+| Emmanuel Romero | Data Analyst |
