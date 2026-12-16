@@ -82,7 +82,7 @@ test('contract constants and estimateMock align 1:1 with PR #2 (4 OAT drivers, 6
     'ASM-009',
     'ASM-010',
   ]);
-  assert.equal(mock.outputs.annual_financial_loss_usd.central, 8995759.49);
+  assert.equal(mock.outputs.annual_financial_loss_usd.central, 13164662.23);
 });
 
 test('connectivity failure returns fixed, separately identified demo mock by default', async () => {

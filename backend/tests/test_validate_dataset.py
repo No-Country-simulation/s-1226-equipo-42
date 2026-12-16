@@ -47,8 +47,30 @@ def _make_strict_dec04_dataset() -> dict:
     return data
 
 
-def test_seed_passes_technical_compatibility_but_fails_strict_audit_and_strict_metadata() -> None:
-    standard = validate_dataset_file(default_benchmarks_path())
+def _make_preliminary_seed_dataset() -> dict:
+    """Synthetic preliminary seed (78/82/85 %, `preliminary`, no region/source_type)."""
+    data = copy.deepcopy(_read_seed_raw())
+    data["metadata"]["dataset_version"] = "0.1.0-seed"
+    data["metadata"]["status"] = "preliminary_seed"
+    seed_util = {"air": 78.0, "hybrid": 82.0, "liquid": 85.0}
+    for item in data["assumptions"]:
+        item["confidence"] = "preliminary"
+        for optional_key in ("region", "source_type", "reference_period", "source_year"):
+            item.pop(optional_key, None)
+        variable = item["variable"]
+        if variable.startswith("utilization_benchmark_"):
+            central = seed_util[variable.split("_")[2]]
+            item["low"], item["central"], item["high"] = central - 8.0, central, central + 5.0
+    return data
+
+
+def test_preliminary_seed_passes_technical_compatibility_but_fails_strict_modes(
+    tmp_path: Path,
+) -> None:
+    candidate = tmp_path / "benchmarks_seed.json"
+    candidate.write_text(json.dumps(_make_preliminary_seed_dataset()), encoding="utf-8")
+
+    standard = validate_dataset_file(candidate)
     assert standard.profile == "TECHNICAL_COMPATIBILITY"
     assert standard.passed is True
     assert standard.exit_code == 0
@@ -56,7 +78,7 @@ def test_seed_passes_technical_compatibility_but_fails_strict_audit_and_strict_m
     assert "MODE: TECHNICAL_COMPATIBILITY" in render_report(standard)
 
     for strict_kwargs in ({"strict_audit": True}, {"strict_metadata": True}):
-        strict = validate_dataset_file(default_benchmarks_path(), **strict_kwargs)
+        strict = validate_dataset_file(candidate, **strict_kwargs)
         assert strict.profile == "AUDITED_ACCEPTANCE"
         assert strict.passed is False
         assert strict.exit_code == 1
@@ -68,6 +90,17 @@ def test_seed_passes_technical_compatibility_but_fails_strict_audit_and_strict_m
         )
         assert by_name["PR #3 Transparency Metadata Audit"].status == "FAIL"
         assert len(by_name["PR #3 Transparency Metadata Audit"].details) >= 10
+
+
+def test_real_benchmarks_file_passes_default_and_strict_audit() -> None:
+    real_path = default_benchmarks_path()
+    for kwargs in ({}, {"strict_audit": True}):
+        report = validate_dataset_file(real_path, **kwargs)
+        assert report.passed is True
+        assert report.exit_code == 0
+    strict = validate_dataset_file(real_path, strict_audit=True)
+    assert strict.profile == "AUDITED_ACCEPTANCE"
+    assert strict.preliminary_confidence_ids == []
 
 
 def test_complete_dec04_dataset_passes_strict_audit_and_strict_metadata(tmp_path: Path) -> None:

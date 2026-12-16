@@ -31,7 +31,7 @@ test('frontend client validates /health, ETag/304 assumptions, 4-driver OAT esti
   assert.ok(health);
   assert.equal(health.status, 'ok');
   assert.equal(health.model_version, '0.1.0');
-  assert.equal(health.dataset_version, '0.1.0-seed');
+  assert.equal(health.dataset_version, '0.3.1-candidates');
   assert.equal(health.dataset_status, 'preliminary_seed');
   assert.equal(health.assumptions_loaded, 10);
 
