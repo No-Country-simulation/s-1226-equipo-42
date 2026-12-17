@@ -460,9 +460,9 @@
       "variable": "electricity_price_usd_per_kwh",
       "cooling_type": null,
       "description": "Precio de la electricidad. Se aplica a la capacidad improductiva (DEC-01).",
-      "low": 0.0837,
+      "low": 0.0851,
       "central": 0.11,
-      "high": 0.1387,
+      "high": 0.1337,
       "unit": "USD/kWh",
       "kind": "source",
       "source_ids": [
@@ -471,7 +471,7 @@
       "year": 2025,
       "geography": "United States (promedio nacional)",
       "confidence": "high",
-      "justification": "Bajo: tarifa industrial 2025 (8,37 c/kWh). Alto: tarifa comercial 2026 (13,87 c/kWh). Central: supuesto del equipo intermedio entre tarifa comercial e industrial.",
+      "justification": "Bajo: tarifa industrial 2025 (8,51 c/kWh, total anual). Alto: tarifa comercial 2025 (13,37 c/kWh, total anual). Central: supuesto del equipo intermedio entre tarifa comercial e industrial.",
       "limitations": "Promedio nacional; varía mucho por estado. El valor central es supuesto.",
       "verified": false,
       "page": null

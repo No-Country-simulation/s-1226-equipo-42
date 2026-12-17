@@ -2,7 +2,7 @@
 
 Calculadora web pública y motor cuantitativo auditable para estimar la **stranded capacity** en data centers —capacidad eléctrica e infraestructura pagada y encendida que no produce cómputo por descoordinación entre capas físicas y operativas— utilizando únicamente **supuestos públicos auditables** y ejecución **100% stateless** (sin persistir datos del operador).
 
-> **Estado actual del dataset:** `v0.1.0-seed` (`preliminary_seed`). Los parámetros iniciales en [`data/benchmarks.json`](data/benchmarks.json) permiten ejecutar, testear y validar la plataforma de punta a punta mientras el equipo de Datos finaliza la curación con fuentes primarias auditadas (`S2-01`).
+> **Estado actual del dataset:** `v1.0.0` (`audited`). Los parámetros de [`data/benchmarks.json`](data/benchmarks.json) fueron verificados contra sus fuentes originales (`S2-01`); el detalle de fuentes, páginas y limitaciones está en [`data/FUENTES_Y_VALORES_CANDIDATOS.md`](data/FUENTES_Y_VALORES_CANDIDATOS.md).
 
 ---
 

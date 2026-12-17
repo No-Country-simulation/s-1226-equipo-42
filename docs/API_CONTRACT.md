@@ -36,8 +36,8 @@ Verifica la disponibilidad del servicio (`HEALTHCHECK` Docker usa `GET /health`)
 {
   "status": "ok",
   "model_version": "0.1.0",
-  "dataset_version": "0.3.1-candidates",
-  "dataset_status": "preliminary_seed",
+  "dataset_version": "1.0.0",
+  "dataset_status": "audited",
   "assumptions_loaded": 10
 }
 ```
@@ -57,7 +57,7 @@ Expone todos los supuestos públicos cargados en memoria desde `data/benchmarks.
   "metadata": {
     "dataset_version": "0.1.0-seed",
     "model_version": "0.1.0",
-    "status": "preliminary_seed",
+    "status": "audited",
     "last_updated": "2026-12-10",
     "maintainer": "Cami — Data Science & Dominio (Equipo 42)",
     "notes": "..."
@@ -75,7 +75,7 @@ Expone todos los supuestos públicos cargados en memoria desde `data/benchmarks.
       "year": 2026,
       "geography": "Global",
       "confidence": "preliminary",
-      "status": "preliminary_seed",
+      "status": "audited",
       "justification": "...",
       "limitations": "..."
     }
@@ -113,8 +113,8 @@ Ejecuta el motor cuantitativo determinístico (`low / central / high` en `float6
 ```json
 {
   "model_version": "0.1.0",
-  "dataset_version": "0.3.1-candidates",
-  "dataset_status": "preliminary_seed",
+  "dataset_version": "1.0.0",
+  "dataset_status": "audited",
   "assumptions_used": [
     "ASM-001",
     "ASM-004",

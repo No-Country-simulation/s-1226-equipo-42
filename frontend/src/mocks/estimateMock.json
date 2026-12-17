@@ -1,7 +1,7 @@
 {
   "model_version": "0.1.0",
-  "dataset_version": "0.3.1-candidates",
-  "dataset_status": "preliminary_seed",
+  "dataset_version": "1.0.0",
+  "dataset_status": "audited",
   "assumptions_used": [
     "ASM-001",
     "ASM-004",

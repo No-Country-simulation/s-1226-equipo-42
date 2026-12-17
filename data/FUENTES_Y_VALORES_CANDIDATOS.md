@@ -6,7 +6,7 @@ Dec 10, 2026 · @Cami
 
 Valores candidatos para los supuestos (ASM) del dataset v0.1, organizados según el esquema de `data/benchmarks.json`. Se priorizaron fuentes primarias: organismos oficiales, papers revisados y reportes de la industria con metodología publicada.
 
-**Todos los números son candidatos.** Antes del dataset v1 (16/12) hay que verificar cada uno contra el PDF original de la fuente, con número de página, y registrar su confianza.
+**Estado (17/12):** dataset v1.0.0 aceptado (`audited`). Los valores de las tablas siguientes son los del dataset final; la verificación página por página está en la sección «Verificación contra fuentes originales».
 
 ## Decisiones de modelado (11/12)
 
@@ -28,7 +28,7 @@ Estos son los valores que hoy lee el motor. Respetan las 10 variables del esquem
 | ASM-002 | pue\_liquid\_cooled | 1,10 | 1,14 | 1,18 | ratio | LBNL 2024 Fig. 4.5 (IA especializada, refrigeración líquida) | Media |
 | ASM-003 | pue\_hybrid | 1,18 | 1,34 | 1,54 | ratio | Entre LBNL líquido (1,18) y Uptime aire (1,54); central NVIDIA/Vertiv híbrido | Baja |
 | ASM-004 a 006 | utilization\_benchmark (aire, líquido, híbrido) | 65 | 72,5 | 80 | % | Microsoft Flex (ISCA 2021) | Media |
-| ASM-007 | electricity\_cost\_kwh | 0,0837 | 0,11 | 0,1387 | USD/kWh | EIA, Tabla 5.3 | Alta |
+| ASM-007 | electricity\_cost\_kwh | 0,0851 | 0,11 | 0,1337 | USD/kWh | EIA, Tabla 5.3 | Alta |
 | ASM-008 | annual\_infra\_cost\_per\_mw | 1.920.000 | 2.355.000 | 3.300.000 | USD/MW-año | CBRE (DEC-01) | Media |
 | ASM-009 | recoverable\_share\_pct | 30 | 50 | 70 | % | Supuesto; evidencia indirecta Microsoft Flex | Baja |
 | ASM-010 | recovery\_implementation\_cost\_per\_mw | 1.407.000 | 1.678.000 | 2.306.000 | USD/MW | DOE/LBNL: OSTI 982930 y evaluación LBNL Agency X (DEC-05), ajustado a USD 2025 con CPI-U (DEC-08) | Baja |
@@ -138,10 +138,26 @@ Cálculo: precio × 1.000 kW × 12 meses.
 
 | Año | Comercial | Industrial |
 | --- | --- | --- |
-| 2025 | 13,13 | 8,37 |
-| 2026 | 13,87 | 8,91 |
+| 2025 (total anual) | 13,37 | 8,51 |
 
-Rango sugerido: bajo 8,4 / central 11 / alto 13,9. El central es un supuesto del equipo: definir si un data center paga tarifa comercial, industrial o intermedia.
+Valor final: bajo 8,51 / central 11 / alto 13,37. El central es un supuesto del equipo (punto medio). Se descartaron los valores parciales de 2026 porque la tabla solo llega a septiembre.
+
+## Verificación contra fuentes originales (16/12)
+
+Revisión doble e independiente (Cami y Emmanuel). Resultado: 20 de 25 valores verificados con página y cita; ASM-005 y ASM-006 usan el valor verificado de ASM-004 por decisión del equipo (DEC-04); 3 valores son supuestos del equipo declarados (ASM-004 central, ASM-007 central y ASM-009).
+
+| ASM | Valor | Dónde se verificó |
+| --- | --- | --- |
+| ASM-001 | 1,38 / 1,54 / 1,91 | Vertiv (Study 1, 100 % aire); Uptime 2025, p. 7 (promedio ponderado, n = 681); LBNL 2024, Figura 4.5, p. 46 |
+| ASM-002 | 1,10 / 1,14 / 1,18 | LBNL 2024, Figuras 4.4 (p. 45) y 4.5 (p. 46). Bajo y alto son lecturas aproximadas del gráfico (±0,01) |
+| ASM-003 | 1,18 / 1,34 / 1,54 | LBNL 2024, Figura 4.4; Vertiv (Study 4, 74,9 % líquido); Uptime 2025, p. 7 |
+| ASM-004 a 006 | 65 / 72,5 / 80 % | Microsoft Flex (ISCA 2021), p. 4: picos de 65 % a 80 % de la potencia no reservada. El central es el punto medio |
+| ASM-007 | 0,0851 / 0,11 / 0,1337 USD/kWh | EIA, Tabla 5.3, Annual Totals 2025 (industrial y comercial). El central es el punto medio |
+| ASM-008 | 160 / 196,25 / 275 USD/kW/mes | CBRE H1 2026, Chapter 6 (Northern Virginia) y Chapter 8 (Silicon Valley), Figure 5; CBRE H2 2025, Figure 3 |
+| ASM-010 | 1.407.000 / 1.678.000 / 2.306.000 USD/MW | OSTI 982930, Abstract y p. impresa 6 (143 kW); LBNL Agency X, Tables 1, 3 y 9 (616 kW) |
+| DEC-08 | CPI-U 214,537 / 237,017 / 321,943 | BLS: promedios anuales 2009 y 2015; 2025 = promedio de 11 meses (octubre sin dato) |
+
+**Limitaciones que surgieron de la verificación:** la utilización de referencia son picos, y Flex (p. 4) informa que de noche y los fines de semana es 15–19 % menor, así que el modelo puede sobrestimar la capacidad varada; algunos PUE se leyeron de gráficos; los costos de implementación vienen de data centers chicos; ASM-008 mezcla datos de H2 2025 y H1 2026.
 
 ## 4. Contexto y validación de orden de magnitud
 
