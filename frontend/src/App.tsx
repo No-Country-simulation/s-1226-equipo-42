@@ -402,31 +402,13 @@ function App() {
                 <legend className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
                   Tipo de refrigeración
                 </legend>
-              <div
-                className="grid grid-cols-3 gap-1 rounded-lg border p-1"
-                style={{
-                  borderColor: 'var(--border-subtle)',
-                  backgroundColor: 'var(--surface-subtle)',
-                }}
-              >
+              <div className="marcus-cooling grid grid-cols-3 gap-1 rounded-lg border p-1">
                 {COOLING_OPTIONS.map((option) => {
                   const selected = coolingType === option;
                   return (
                     <label
                       key={option}
                       className="marcus-radio rounded-md px-2 py-1.5 text-center text-xs font-medium transition"
-                      style={
-                        selected
-                          ? {
-                              backgroundColor: 'var(--accent-recovery-soft)',
-                              color: 'var(--accent-recovery)',
-                              border: '1px solid var(--accent-recovery-border)',
-                            }
-                          : {
-                              color: 'var(--text-secondary)',
-                              border: '1px solid transparent',
-                            }
-                      }
                     >
                       <input
                         className="sr-only"
