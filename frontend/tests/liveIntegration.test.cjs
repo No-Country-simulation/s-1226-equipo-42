@@ -31,8 +31,8 @@ test('frontend client validates /health, ETag/304 assumptions, 4-driver OAT esti
   assert.ok(health);
   assert.equal(health.status, 'ok');
   assert.equal(health.model_version, '0.1.0');
-  assert.equal(health.dataset_version, '0.1.0-seed');
-  assert.equal(health.dataset_status, 'preliminary_seed');
+  assert.equal(health.dataset_version, '1.0.0');
+  assert.equal(health.dataset_status, 'audited');
   assert.equal(health.assumptions_loaded, 10);
 
   // 2. GET /api/v1/assumptions with ETag -> 304 Not Modified revalidation

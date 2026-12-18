@@ -1,7 +1,7 @@
 {
   "model_version": "0.1.0",
-  "dataset_version": "0.1.0-seed",
-  "dataset_status": "preliminary_seed",
+  "dataset_version": "1.0.0",
+  "dataset_status": "audited",
   "assumptions_used": [
     "ASM-001",
     "ASM-004",
@@ -17,52 +17,52 @@
   },
   "outputs": {
     "stranded_capacity_pct": {
-      "low": 19.5,
-      "central": 28.8,
-      "high": 37.5,
+      "low": 13.8,
+      "central": 22.9,
+      "high": 34.1,
       "unit": "%"
     },
     "stranded_capacity_mw": {
-      "low": 3.9,
-      "central": 5.76,
-      "high": 7.5,
+      "low": 2.76,
+      "central": 4.58,
+      "high": 6.82,
       "unit": "MW"
     },
     "annual_financial_loss_usd": {
-      "low": 4441984.95,
-      "central": 8995759.49,
-      "high": 15502743.75,
+      "low": 6292979.15,
+      "central": 13164662.23,
+      "high": 27845754.61,
       "unit": "USD/year"
     },
     "recoverable_value_usd": {
-      "low": 1776793.98,
-      "central": 4947667.72,
-      "high": 10851920.62,
+      "low": 1887893.74,
+      "central": 6582331.12,
+      "high": 19492028.23,
       "unit": "USD/year"
     },
     "estimated_recovery_time_months": {
-      "low": 1.49,
-      "central": 3.91,
-      "high": 11.06,
+      "low": 5.91,
+      "central": 14.01,
+      "high": 40.45,
       "unit": "months"
     }
   },
   "kpis": {
     "usd_per_mw_lost": {
-      "low": 1138970.5,
-      "central": 1561763.8,
-      "high": 2067032.5,
+      "low": 2280064.91,
+      "central": 2874380.4,
+      "high": 4082955.22,
       "unit": "USD/MW-year"
     },
     "utilization_vs_benchmark_pct": {
       "current": 55.0,
-      "benchmark_central": 78.0,
-      "gap_pct": -23.0,
+      "benchmark_central": 72.5,
+      "gap_pct": -17.5,
       "unit": "%"
     },
     "effective_vs_paid_capacity_mw": {
       "paid_mw": 20.0,
-      "effective_central_mw": 14.24,
+      "effective_central_mw": 15.42,
       "unit": "MW"
     }
   },
@@ -73,13 +73,13 @@
       "variable": "utilization_benchmark_air",
       "label": "Benchmark de Utilización (air-cooled)",
       "unit": "%",
-      "low_input": 70.0,
-      "central_input": 78.0,
-      "high_input": 85.0,
-      "low_output_usd": 6496937.41,
-      "central_output_usd": 8995759.49,
-      "high_output_usd": 11182228.81,
-      "impact_usd_delta": 4685291.4,
+      "low_input": 65.0,
+      "central_input": 72.5,
+      "high_input": 80.0,
+      "low_output_usd": 8853091.63,
+      "central_output_usd": 13164662.23,
+      "high_output_usd": 17476232.83,
+      "impact_usd_delta": 8623141.2,
       "explanation": "Modificar la utilización objetivo alcanzable altera directamente la brecha de capacidad varada estimada."
     },
     {
@@ -88,44 +88,44 @@
       "variable": "annual_infra_cost_per_mw",
       "label": "Costo Anual de Infraestructura por MW",
       "unit": "USD/MW-year",
-      "low_input": 850000.0,
-      "central_input": 1150000.0,
-      "high_input": 1450000.0,
-      "low_output_usd": 7267759.49,
-      "central_output_usd": 8995759.49,
-      "high_output_usd": 10723759.49,
-      "impact_usd_delta": 3456000.0,
+      "low_input": 1920000.0,
+      "central_input": 2355000.0,
+      "high_input": 3300000.0,
+      "low_output_usd": 11172362.23,
+      "central_output_usd": 13164662.23,
+      "high_output_usd": 17492762.23,
+      "impact_usd_delta": 6320400.0,
       "explanation": "Variar el costo anualizado de infraestructura (CAPEX amortizado + OPEX/MW) impacta proporcionalmente la pérdida por MW varado."
     },
     {
       "rank": 3,
-      "assumption_id": "ASM-007",
-      "variable": "electricity_cost_kwh",
-      "label": "Tarifa Eléctrica Industrial",
-      "unit": "USD/kWh",
-      "low_input": 0.065,
-      "central_input": 0.085,
-      "high_input": 0.115,
-      "low_output_usd": 8437698.43,
-      "central_output_usd": 8995759.49,
-      "high_output_usd": 9832851.07,
-      "impact_usd_delta": 1395152.64,
-      "explanation": "Variar el costo de la electricidad (USD/kWh) modifica directamente el gasto energético desperdiciado por la potencia ociosa."
-    },
-    {
-      "rank": 4,
       "assumption_id": "ASM-001",
       "variable": "pue_air_cooled",
       "label": "Eficiencia Térmica PUE (air-cooled)",
       "unit": "ratio",
-      "low_input": 1.45,
-      "central_input": 1.58,
-      "high_input": 1.75,
-      "low_output_usd": 8403364.75,
-      "central_output_usd": 8995759.49,
-      "high_output_usd": 9797011.75,
-      "impact_usd_delta": 1393647.0,
+      "low_input": 1.38,
+      "central_input": 1.54,
+      "high_input": 1.91,
+      "low_output_usd": 12014984.09,
+      "central_output_usd": 13164662.23,
+      "high_output_usd": 15955566.31,
+      "impact_usd_delta": 3940582.22,
       "explanation": "Un PUE mayor incrementa tanto el overhead térmico de capacidad varada como el consumo eléctrico asociado."
+    },
+    {
+      "rank": 4,
+      "assumption_id": "ASM-007",
+      "variable": "electricity_cost_kwh",
+      "label": "Tarifa Eléctrica Industrial",
+      "unit": "USD/kWh",
+      "low_input": 0.0851,
+      "central_input": 0.11,
+      "high_input": 0.1337,
+      "low_output_usd": 12626196.96,
+      "central_output_usd": 13164662.23,
+      "high_output_usd": 13677177.37,
+      "impact_usd_delta": 1050980.4,
+      "explanation": "Variar el costo de la electricidad (USD/kWh) modifica directamente el gasto energético desperdiciado por la potencia ociosa."
     }
   ],
   "warnings": []

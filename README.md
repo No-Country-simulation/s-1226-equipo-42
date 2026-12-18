@@ -10,7 +10,7 @@ Calculadora web pública y motor cuantitativo auditable para estimar la **strand
 
 **MVP en desarrollo.** CI valida los PR a `dev` y `main`. E2E se ejecuta en PR que modifican el backend o su workflow. El despliegue de staging cubre cambios seleccionados del backend en `dev`. El frontend se despliega por separado.
 
-> **Estado actual del dataset:** `v0.1.0-seed` (`preliminary_seed`). Los parámetros iniciales en [`data/benchmarks.json`](data/benchmarks.json) permiten ejecutar, testear y validar la plataforma de punta a punta mientras el equipo de Datos finaliza la curación con fuentes primarias auditadas (`S2-01`). Las pruebas técnicas verifican la compatibilidad del archivo con el sistema. La aceptación de las fuentes y los rangos sigue pendiente de esa revisión.
+> **Estado actual del dataset:** `v1.0.0` (`audited`). Los parámetros de [`data/benchmarks.json`](data/benchmarks.json) fueron verificados contra sus fuentes originales (`S2-01`); el detalle de fuentes, páginas y limitaciones está en [`data/FUENTES_Y_VALORES_CANDIDATOS.md`](data/FUENTES_Y_VALORES_CANDIDATOS.md).
 
 ---
 

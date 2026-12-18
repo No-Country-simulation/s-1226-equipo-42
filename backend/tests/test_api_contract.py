@@ -143,7 +143,7 @@ def test_golden_master_estimate_matches_docs_api_contract_1_to_1(client: TestCli
     actual = resp.json()
 
     assert actual == expected_from_docs
-    assert actual["outputs"]["annual_financial_loss_usd"]["central"] == 8995759.49
+    assert actual["outputs"]["annual_financial_loss_usd"]["central"] == 13164662.23
     assert len(actual["sensitivity"]) == 4
     assert actual["assumptions_used"] == [
         "ASM-001",
