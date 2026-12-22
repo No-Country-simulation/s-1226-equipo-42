@@ -111,12 +111,35 @@
 Estos puntos no impiden usar el dataset, pero conviene tenerlos presentes al interpretar los resultados. Están en seguimiento en `S4-01` (validación del modelo).
 
 1. **Utilización de referencia: picos vs. promedio (`ASM-004` a `ASM-006`).** Flex (ISCA 2021, p. 4) informa picos de 65–80 % sobre la potencia no reservada, mientras que el input del usuario es un promedio. Según la misma fuente, de noche y los fines de semana la utilización es 15–19 % menor que el pico, así que el modelo puede sobrestimar la capacidad varada.
-2. **Posible doble conteo de energía (`ASM-008`).** El alquiler de mercado (DEC-01) ya incluye la energía del operador, y el motor suma aparte un costo de energía en reposo (`IDLE_POWER_RATIO`). Está pendiente cuantificar cuánto pesa esa parte en la pérdida total.
+2. **Posible doble conteo de energía (`ASM-008`), no resuelto.** El alquiler de mercado (DEC-01) ya incluye la energía del operador, y el motor suma aparte un costo de energía en reposo (`ASM-007` × PUE × `DEFAULT_IDLE_POWER_RATIO`). En el caso base (20 MW, 55 %, aire), el 81,93 % del costo por MW varado proviene de `ASM-008` y el 18,07 % de esa energía en reposo. Por lo tanto, si hubiera doble conteo, la pérdida estaría sobrestimada como máximo en alrededor de un 18 %. Esta cifra acota el efecto, pero no resuelve si el doble conteo existe: la decisión sigue abierta en el riesgo R07.
 3. **Valores leídos de gráficos.** Algunos PUE de LBNL (`ASM-002` bajo y alto, `ASM-003` bajo) se midieron sobre la Figura 4.4, con un margen de ±0,01.
 4. **Costos de implementación de data centers chicos (`ASM-010`).** Los casos de DOE/LBNL son de 143 y 616 kW de TI; en instalaciones grandes el costo por MW probablemente sea menor.
 5. **Cobertura geográfica.** La mayoría de las fuentes son de EE. UU. o globales. La extensión a otros países (Brasil) está en exploración en `S1-03`, sin modificar este dataset.
-6. **El payback es constante para cada tipo de cooling.** Con el dataset `v1.0.0`, el tiempo de recuperación central da 14,01 meses con aire y 14,70 con refrigeración líquida, cualquiera sea la capacidad (5, 20 o 100 MW) o la utilización (35, 55 o 70 %). Ocurre porque el costo de implementación y el valor recuperable se calculan los dos por MW varado, así que al dividirlos la cantidad de MW se cancela. El payback no distingue entre instalaciones: hay que presentarlo como una referencia del dataset, no como un resultado propio de cada caso (riesgo R01).
+6. **El payback es constante para cada tipo de cooling, bajo condiciones definidas.** El tiempo de recuperación se calcula como costo de implementación (`ASM-010`) × 12 ÷ (costo anual por MW varado × fracción recuperable `ASM-009`). Como el costo y el valor recuperable se calculan los dos por MW varado, la cantidad de MW se cancela. En consecuencia:
+   - **Cuándo es constante:** siempre que la capacidad varada y el valor recuperable sean mayores que cero, el payback no depende de la capacidad (MW) ni de la utilización actual. Solo depende del tipo de cooling (a través del PUE) y de los valores de `ASM-007`, `ASM-008`, `ASM-009` y `ASM-010`. Con el dataset `v1.0.0`, el central es 14,01 meses con aire (1,17 años) y 14,70 con refrigeración líquida (1,23 años), dentro del rango de 1 a 3,3 años de los casos DOE/LBNL de `ASM-010`.
+   - **Excepción:** cuando la utilización es 100 % (o la capacidad varada es cero), no hay nada que recuperar y el motor informa el payback como 0 meses. Ese 0 significa "no aplica", no una recuperación instantánea.
+   - **Cómo varía:** sube si aumenta el costo de implementación (`ASM-010`) y baja si aumentan la fracción recuperable (`ASM-009`), el precio de la electricidad (`ASM-007`) o el costo por MW (`ASM-008`). Estas condiciones están verificadas con pruebas en el PR #13.
+   - **Cómo presentarlo:** como una referencia del dataset, no como un resultado propio de cada instalación (riesgo R01).
 7. **Capacidad varada estructural, no toda la capacidad ociosa.** El modelo estima la capacidad varada como la brecha contra la utilización de referencia más una penalización térmica por PUE, no como todo lo que no se usa. Por ejemplo, con 20 MW al 55 % y aire, la capacidad ociosa es el 45 %, pero la varada estimada es el 22,9 % (17,5 puntos de brecha contra el 72,5 % de referencia + 5,4 puntos por PUE 1,54). Al comunicar resultados conviene no presentarla como toda la capacidad sin uso (riesgo R01).
+
+### Evidencia cuantitativa del riesgo R07 (`ASM-004` y `ASM-008`)
+
+Los dos supuestos con dudas metodológicas abiertas son también los que más influyen en la pérdida anual, según el análisis de sensibilidad del motor (caso base 20 MW, 55 %, aire): `ASM-004` la mueve entre USD 8,85 M y 17,48 M, y `ASM-008` entre USD 11,17 M y 17,49 M, frente a USD 12,01–15,96 M de `ASM-001` y 12,63–13,68 M de `ASM-007`.
+
+**Efecto de ajustar la utilización de referencia de pico a promedio (`ASM-004`).** Simulación con el motor, sin modificar el dataset:
+
+| Ajuste de la referencia | Referencia central | Capacidad varada central | Pérdida anual central |
+| :--- | :---: | :---: | :---: |
+| Sin ajuste (pico, dataset actual) | 72,5 % | 22,9 % | USD 13,16 M |
+| −5 % | 68,9 % | 19,3 % | USD 11,08 M |
+| −10 % | 65,2 % | 15,7 % | USD 9,00 M |
+| −15 % | 61,6 % | 12,0 % | USD 6,91 M |
+
+La reducción del 15–19 % que informa Flex aplica solo de noche y los fines de semana (6–12 horas), así que el ajuste de un promedio realista se ubicaría más cerca del −5 % al −10 %: la pérdida central bajaría entre un 16 % y un 32 %.
+
+**Efecto del posible doble conteo (`ASM-008`).** Hasta alrededor de un 18 % del costo por MW varado (ver limitación 2).
+
+**Lectura conjunta.** Ambos efectos apuntan en la misma dirección: el modelo tiende a sobrestimar la pérdida, por lo que sus resultados deben leerse como conservadores (altos). `ASM-004` es el más influyente. Para el MVP no se modifica el modelo; cualquier ajuste se decidirá en el equipo dentro del seguimiento de R07 (`S4-01`), y el posible doble conteo se mantiene como cuestión abierta.
 
 ### Por qué el rango de la pérdida es amplio (DEC-06)
 
