@@ -122,23 +122,26 @@ def test_out_of_reference_mw_triggers_non_blocking_warnings() -> None:
     assert normal_mw.warnings == []
 
 
-@pytest.mark.parametrize(
-    ("cooling_type", "expected_ids"),
-    [
-        ("air-cooled", ["ASM-001", "ASM-004", "ASM-007", "ASM-008", "ASM-009", "ASM-010"]),
-        ("liquid-cooled", ["ASM-002", "ASM-005", "ASM-007", "ASM-008", "ASM-009", "ASM-010"]),
-        ("hybrid", ["ASM-003", "ASM-006", "ASM-007", "ASM-008", "ASM-009", "ASM-010"]),
-    ],
-)
+@pytest.mark.parametrize("cooling_type", ["air-cooled", "liquid-cooled", "hybrid"])
 def test_assumptions_used_filters_strictly_by_cooling_type(
     cooling_type: CoolingType,
-    expected_ids: list[str],
 ) -> None:
+    expected_ids = sorted(
+        item.id
+        for item in DATASET.assumptions
+        if item.cooling_type in (cooling_type, "all")
+    )
+    excluded_ids = {
+        item.id
+        for item in DATASET.assumptions
+        if item.cooling_type not in (cooling_type, "all")
+    }
     res = run_full_estimate(
         EstimateInput(facility_mw=20.0, current_utilization_pct=55.0, cooling_type=cooling_type),
         DATASET,
     )
     assert res.assumptions_used == expected_ids
+    assert excluded_ids.isdisjoint(res.assumptions_used)
 
 
 @pytest.mark.parametrize("utilization_pct", [35.0, 55.0])
