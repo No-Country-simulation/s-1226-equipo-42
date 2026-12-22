@@ -52,32 +52,39 @@ Expone todos los supuestos públicos cargados en memoria desde `data/benchmarks.
 - **Revalidación (`If-None-Match`):** Si el cliente envía `If-None-Match` coincidente con el `ETag` vigente, el endpoint responde **`304 Not Modified`** sin body, conservando `ETag`, `Cache-Control: public, max-age=300`, `X-Request-ID` y headers defensivos.
 
 ### Respuesta `200 OK`
+
+Ejemplo con el dataset `v1.0.0` (se muestra solo el primer supuesto; `notes`, `justification`, `limitations` y parte de `source` están recortados con `...`). El header `ETag` de esta versión es `"1.0.0-467d0e1be5bcd01c"`.
+
 ```json
 {
   "metadata": {
-    "dataset_version": "0.1.0-seed",
+    "dataset_version": "1.0.0",
     "model_version": "0.1.0",
     "status": "audited",
-    "last_updated": "2026-12-10",
+    "last_updated": "2026-12-17",
     "maintainer": "Cami — Data Science & Dominio (Equipo 42)",
-    "notes": "..."
+    "notes": "...",
+    "base_currency": "USD"
   },
   "assumptions": [
     {
       "id": "ASM-001",
       "variable": "pue_air_cooled",
       "cooling_type": "air-cooled",
-      "low": 1.45,
-      "central": 1.58,
-      "high": 1.75,
+      "low": 1.38,
+      "central": 1.54,
+      "high": 1.91,
       "unit": "ratio",
-      "source": "PRELIMINARY_SEED — Pendiente de curacion con citas primarias auditadas (S2-01)",
-      "year": 2026,
+      "source": "Bajo: NVIDIA/Vertiv, paper ASME (caso 100 % aire, PUE 1,38). Central: Uptime Institute, Global Data Center Survey 2025 (...). Alto: LBNL, 2024 United States Data Center Energy Usage Report (LBNL-2001637), Figura 4.5 (p. 46) (...)",
+      "year": 2025,
       "geography": "Global",
-      "confidence": "preliminary",
+      "region": "Global / Estados Unidos",
+      "confidence": "medium",
       "status": "audited",
       "justification": "...",
-      "limitations": "..."
+      "limitations": "...",
+      "source_type": "external_source",
+      "reference_period": "2023-2025"
     }
   ]
 }
