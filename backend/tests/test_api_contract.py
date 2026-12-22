@@ -12,8 +12,10 @@ from fastapi.testclient import TestClient
 
 from backend.api.main import create_app
 from backend.core.constants import MODEL_VERSION
+from backend.core.engine import run_full_estimate
 from backend.core.loader import JsonBenchmarkLoader, default_benchmarks_path
-from backend.core.schemas import DATASET_VERSION_PATTERN
+from backend.core.schemas import DATASET_VERSION_PATTERN, EstimateInput
+from backend.tests.conftest import build_synthetic_dataset_dict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 API_CONTRACT_PATH = REPO_ROOT / "docs" / "API_CONTRACT.md"
@@ -131,38 +133,65 @@ def test_assumptions_endpoint_contract(client: TestClient) -> None:
         assert required_fields.issubset(item.keys())
 
 
+def _diff_top_level_fields(actual: dict, expected: dict) -> list[str]:
+    """Return sorted top-level keys whose values differ between two payloads."""
+    all_keys = sorted(set(actual.keys()) | set(expected.keys()))
+    return [key for key in all_keys if actual.get(key) != expected.get(key)]
+
+
 def test_golden_master_estimate_matches_docs_api_contract_1_to_1(client: TestClient) -> None:
+    loaded = JsonBenchmarkLoader(default_benchmarks_path()).load()
     expected_from_docs = _extract_estimate_200_example_from_docs()
     payload = {
         "facility_mw": 20.0,
         "current_utilization_pct": 55.0,
         "cooling_type": "air-cooled",
     }
+    expected_from_engine = run_full_estimate(EstimateInput(**payload), loaded).model_dump()
+
     resp = client.post("/api/v1/estimate", json=payload)
     assert resp.status_code == 200
     actual = resp.json()
 
-    assert actual == expected_from_docs
-    assert actual["outputs"]["annual_financial_loss_usd"]["central"] == 13164662.23
+    engine_diff = _diff_top_level_fields(actual, expected_from_engine)
+    assert actual == expected_from_engine, (
+        f"HTTP POST /api/v1/estimate drifted from backend/core/engine.py on fields {engine_diff}. "
+        "Verify with: pytest -v backend/tests/test_api_contract.py"
+    )
+
+    docs_diff = _diff_top_level_fields(actual, expected_from_docs)
+    assert actual == expected_from_docs, (
+        f"Drift detected in docs/API_CONTRACT.md (200 OK Golden Master) vs active "
+        f"data/benchmarks.json (v{loaded.metadata.dataset_version}) on fields: {docs_diff}. "
+        "Run: python -m backend.scripts.validate_dataset --file data/benchmarks.json "
+        "--strict-audit --print-golden-master"
+    )
     assert len(actual["sensitivity"]) == 4
-    assert actual["assumptions_used"] == [
-        "ASM-001",
-        "ASM-004",
-        "ASM-007",
-        "ASM-008",
-        "ASM-009",
-        "ASM-010",
-    ]
+    assert actual["assumptions_used"] == loaded.get_used_assumption_ids(payload["cooling_type"])
 
 
 def test_frontend_mock_outputs_and_kpis_match_live_engine_read_only(client: TestClient) -> None:
+    loaded = JsonBenchmarkLoader(default_benchmarks_path()).load()
     mock_data = json.loads(FRONTEND_MOCK_PATH.read_text(encoding="utf-8"))
     resp = client.post("/api/v1/estimate", json=mock_data["inputs"])
     assert resp.status_code == 200
     actual = resp.json()
 
-    assert actual["outputs"] == mock_data["outputs"]
-    assert actual["kpis"] == mock_data["kpis"]
+    checked_fields = (
+        "dataset_version",
+        "dataset_status",
+        "assumptions_used",
+        "outputs",
+        "kpis",
+        "sensitivity",
+    )
+    for field in checked_fields:
+        assert actual[field] == mock_data[field], (
+            f"Drift detected in frontend/src/mocks/estimateMock.json field '{field}' vs active "
+            f"data/benchmarks.json (v{loaded.metadata.dataset_version}). "
+            "Run: python -m backend.scripts.validate_dataset --file data/benchmarks.json "
+            "--strict-audit --print-golden-master"
+        )
 
 
 @pytest.mark.parametrize(
@@ -267,3 +296,59 @@ def test_assumptions_api_exposes_pr3_metadata_and_etag_changes_on_metadata_edit(
     assert etag_v1 != etag_v2
     assert etag_v1 != etag_v3
     assert etag_v2 != etag_v3
+
+
+def test_api_contract_resilience_against_alternative_dataset_version(tmp_path: Path) -> None:
+    """R04 resilience proof: API + engine contracts pass seamlessly on a 9.9.9-test dataset."""
+    alt_raw = build_synthetic_dataset_dict(version="9.9.9-test", status="audited")
+    alt_path = tmp_path / "benchmarks_alt_999.json"
+    alt_path.write_text(json.dumps(alt_raw), encoding="utf-8")
+
+    alt_loader = JsonBenchmarkLoader(alt_path)
+    alt_dataset = alt_loader.load()
+    app = create_app(benchmark_repo=alt_loader, rate_limit_enabled=False)
+
+    with TestClient(app) as alt_client:
+        # 1. Health endpoints reflect alternative dataset metadata without any 1.0.0 assumption
+        for health_path in ("/health", "/api/v1/health"):
+            health_resp = alt_client.get(health_path)
+            assert health_resp.status_code == 200
+            assert "X-Request-ID" in health_resp.headers
+            assert health_resp.json() == {
+                "status": "ok",
+                "model_version": MODEL_VERSION,
+                "dataset_version": "9.9.9-test",
+                "dataset_status": "audited",
+                "assumptions_loaded": len(alt_dataset.assumptions),
+            }
+
+        # 2. Assumptions endpoint serves alternative ETag and honors 304 Not Modified
+        asm_resp = alt_client.get("/api/v1/assumptions")
+        assert asm_resp.status_code == 200
+        etag = asm_resp.headers["ETag"]
+        assert etag.startswith('"9.9.9-test-') and etag.endswith('"')
+        assert asm_resp.json()["metadata"]["dataset_version"] == "9.9.9-test"
+        assert len(asm_resp.json()["assumptions"]) == len(alt_dataset.assumptions)
+
+        not_mod = alt_client.get("/api/v1/assumptions", headers={"If-None-Match": etag})
+        assert not_mod.status_code == 304
+        assert not_mod.content == b""
+
+        # 3. POST /api/v1/estimate matches core engine 1:1 for all 3 cooling types
+        for cooling in ("air-cooled", "hybrid", "liquid-cooled"):
+            payload = {
+                "facility_mw": 10.0,
+                "current_utilization_pct": 50.0,
+                "cooling_type": cooling,
+            }
+            est_resp = alt_client.post("/api/v1/estimate", json=payload)
+            assert est_resp.status_code == 200
+            assert est_resp.headers["Cache-Control"] == "no-store"
+            assert "X-Request-ID" in est_resp.headers
+
+            actual = est_resp.json()
+            expected = run_full_estimate(EstimateInput(**payload), alt_dataset).model_dump()
+            assert actual == expected
+            assert actual["dataset_version"] == "9.9.9-test"
+            assert len(actual["sensitivity"]) == 4
+            assert actual["assumptions_used"] == alt_dataset.get_used_assumption_ids(cooling)

@@ -37,6 +37,9 @@ const rateBudgetExports = {};
 vm.runInNewContext(rateBudgetCompiled, { exports: rateBudgetExports });
 
 const mock = require('../src/mocks/estimateMock.json');
+const benchmarks = JSON.parse(
+  fs.readFileSync(path.join(__dirname, '../../data/benchmarks.json'), 'utf8')
+);
 const input = { facility_mw: 3, current_utilization_pct: 10, cooling_type: 'hybrid' };
 
 function client(fetchImpl) {
@@ -67,22 +70,42 @@ function makeResponse(status, body, headerMap = {}) {
   };
 }
 
-test('contract constants and estimateMock align 1:1 with PR #2 (4 OAT drivers, 6 assumptions_used, 1M MW cap)', () => {
+test('contract constants and estimateMock align with active data/benchmarks.json (dynamic assumptions_used, OAT invariants, 1M MW cap)', () => {
   assert.equal(typesExports.MAX_FACILITY_MW, 1_000_000);
   assert.equal(typesExports.HIGH_FACILITY_WARNING_MW, 500);
   assert.equal(typesExports.EXPECTED_OAT_DRIVER_COUNT, 4);
 
-  assert.equal(mock.sensitivity.length, 4);
+  const expectedAssumptionsUsed = benchmarks.assumptions
+    .filter(
+      (item) => item.cooling_type === mock.inputs.cooling_type || item.cooling_type === 'all'
+    )
+    .map((item) => item.id)
+    .sort();
+
+  assert.equal(mock.model_version, benchmarks.metadata.model_version);
+  assert.equal(mock.dataset_version, benchmarks.metadata.dataset_version);
+  assert.equal(mock.dataset_status, benchmarks.metadata.status);
+  assert.equal(mock.sensitivity.length, typesExports.EXPECTED_OAT_DRIVER_COUNT);
   assert.ok(mock.sensitivity.every((item) => item.assumption_id !== 'ASM-009'));
-  assert.deepEqual(mock.assumptions_used, [
-    'ASM-001',
-    'ASM-004',
-    'ASM-007',
-    'ASM-008',
-    'ASM-009',
-    'ASM-010',
-  ]);
-  assert.equal(mock.outputs.annual_financial_loss_usd.central, 13164662.23);
+  assert.deepEqual(mock.assumptions_used, expectedAssumptionsUsed);
+
+  const loss = mock.outputs.annual_financial_loss_usd;
+  const recoverable = mock.outputs.recoverable_value_usd;
+  assert.ok(Number.isFinite(loss.central) && loss.low <= loss.central && loss.central <= loss.high);
+  assert.ok(
+    recoverable.low <= loss.low &&
+      recoverable.central <= loss.central &&
+      recoverable.high <= loss.high
+  );
+  assert.equal(
+    Number(
+      (
+        mock.kpis.effective_vs_paid_capacity_mw.paid_mw -
+        mock.outputs.stranded_capacity_mw.central
+      ).toFixed(2)
+    ),
+    mock.kpis.effective_vs_paid_capacity_mw.effective_central_mw
+  );
 });
 
 test('connectivity failure returns fixed, separately identified demo mock by default', async () => {
@@ -163,12 +186,12 @@ test('fetchAssumptions caches ETag and sends If-None-Match handling 304 Not Modi
   const calls = [];
   const catalog = {
     metadata: {
-      dataset_version: '0.1.0-seed',
+      dataset_version: '9.9.9-unit-test',
       model_version: '0.1.0',
-      status: 'preliminary_seed',
-      last_updated: '2026-12-10',
+      status: 'audited',
+      last_updated: '2099-01-01',
       maintainer: 'Equipo 42',
-      notes: 'seed',
+      notes: 'synthetic unit stub',
     },
     assumptions: [{ id: 'ASM-001', variable: 'pue_air_cooled' }],
   };
@@ -176,9 +199,9 @@ test('fetchAssumptions caches ETag and sends If-None-Match handling 304 Not Modi
   const api = client(async (_url, init) => {
     calls.push(init?.headers || {});
     if (calls.length === 1) {
-      return makeResponse(200, catalog, { ETag: '"0.1.0-seed-abc123"' });
+      return makeResponse(200, catalog, { ETag: '"9.9.9-unit-test-abc123"' });
     }
-    return makeResponse(304, null, { ETag: '"0.1.0-seed-abc123"' });
+    return makeResponse(304, null, { ETag: '"9.9.9-unit-test-abc123"' });
   });
 
   const first = await api.fetchAssumptions();
@@ -188,15 +211,15 @@ test('fetchAssumptions caches ETag and sends If-None-Match handling 304 Not Modi
   assert.deepEqual(second, catalog);
   assert.equal(calls.length, 2);
   assert.equal(calls[0]['If-None-Match'], undefined);
-  assert.equal(calls[1]['If-None-Match'], '"0.1.0-seed-abc123"');
+  assert.equal(calls[1]['If-None-Match'], '"9.9.9-unit-test-abc123"');
 });
 
 test('checkApiHealth reads enriched /health payload', async () => {
   const payload = {
     status: 'ok',
     model_version: '0.1.0',
-    dataset_version: '0.1.0-seed',
-    dataset_status: 'preliminary_seed',
+    dataset_version: '9.9.9-unit-test',
+    dataset_status: 'audited',
     assumptions_loaded: 10,
   };
   let requestedUrl = '';

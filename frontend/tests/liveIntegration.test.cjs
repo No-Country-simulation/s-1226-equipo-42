@@ -15,6 +15,9 @@ const compiled = ts.transpileModule(source, {
 
 const exportsForClient = {};
 const mock = require('../src/mocks/estimateMock.json');
+const benchmarks = JSON.parse(
+  fs.readFileSync(path.join(__dirname, '../../data/benchmarks.json'), 'utf8')
+);
 vm.runInNewContext(compiled, {
   exports: exportsForClient,
   require: () => mock,
@@ -25,30 +28,36 @@ vm.runInNewContext(compiled, {
   Date,
 });
 
-test('frontend client validates /health, ETag/304 assumptions, 4-driver OAT estimates, and 1M MW cap', async () => {
-  // 1. Enriched GET /health
+test('frontend client validates /health, ETag/304 assumptions, 4-driver OAT estimates, mock parity, and 1M MW cap', async () => {
+  // 1. Enriched GET /health aligned dynamically with active data/benchmarks.json
   const health = await exportsForClient.checkApiHealth();
   assert.ok(health);
   assert.equal(health.status, 'ok');
-  assert.equal(health.model_version, '0.1.0');
-  assert.equal(health.dataset_version, '1.0.0');
-  assert.equal(health.dataset_status, 'audited');
-  assert.equal(health.assumptions_loaded, 10);
+  assert.equal(health.model_version, benchmarks.metadata.model_version);
+  assert.equal(health.dataset_version, benchmarks.metadata.dataset_version);
+  assert.equal(health.dataset_status, benchmarks.metadata.status);
+  assert.equal(health.assumptions_loaded, benchmarks.assumptions.length);
 
   // 2. GET /api/v1/assumptions with ETag -> 304 Not Modified revalidation
   exportsForClient.clearAssumptionsCache();
   const assumptionsFirst = await exportsForClient.fetchAssumptions();
   const assumptionsCached = await exportsForClient.fetchAssumptions();
   assert.ok(assumptionsFirst);
-  assert.equal(assumptionsFirst.assumptions.length, 10);
+  assert.equal(assumptionsFirst.metadata.dataset_version, benchmarks.metadata.dataset_version);
+  assert.equal(assumptionsFirst.assumptions.length, benchmarks.assumptions.length);
   assert.deepEqual(assumptionsCached, assumptionsFirst);
 
-  // 3. POST /api/v1/estimate across all 3 cooling types (4 OAT drivers + 6 assumptions_used)
+  // 3. POST /api/v1/estimate across all 3 cooling types (4 OAT drivers + dynamic assumptions_used)
   for (const input of [
     { facility_mw: 20, current_utilization_pct: 55, cooling_type: 'air-cooled' },
     { facility_mw: 5, current_utilization_pct: 35, cooling_type: 'hybrid' },
     { facility_mw: 40, current_utilization_pct: 80, cooling_type: 'liquid-cooled' },
   ]) {
+    const expectedUsed = benchmarks.assumptions
+      .filter((item) => item.cooling_type === input.cooling_type || item.cooling_type === 'all')
+      .map((item) => item.id)
+      .sort();
+
     const result = await exportsForClient.fetchEstimate(input);
     assert.equal(result.mode, 'live');
     assert.ok(result.requestId && result.requestId.length >= 32);
@@ -65,11 +74,26 @@ test('frontend client validates /health, ETag/304 assumptions, 4-driver OAT esti
     assert.equal(Object.keys(result.data.outputs).length, 5);
     assert.equal(Object.keys(result.data.kpis).length, 3);
     assert.equal(result.data.sensitivity.length, 4);
-    assert.equal(result.data.assumptions_used.length, 6);
+    assert.deepEqual(JSON.parse(JSON.stringify(result.data.assumptions_used)), expectedUsed);
     assert.equal(result.data.dataset_version, assumptionsFirst.metadata.dataset_version);
   }
 
-  // 4. Overflow > 1,000,000 MW rejected cleanly with HTTP 422 + requestId
+  // 4. Strict 1:1 parity between frontend estimateMock.json and live FastAPI response
+  const mockLive = await exportsForClient.fetchEstimate(mock.inputs);
+  assert.equal(mockLive.mode, 'live');
+  const livePayload = JSON.parse(JSON.stringify(mockLive.data));
+  const driftedFields = Array.from(
+    new Set([...Object.keys(livePayload), ...Object.keys(mock)])
+  )
+    .sort()
+    .filter((key) => JSON.stringify(livePayload[key]) !== JSON.stringify(mock[key]));
+  assert.deepEqual(
+    livePayload,
+    mock,
+    `Drift detected in frontend/src/mocks/estimateMock.json vs live API (data/benchmarks.json v${benchmarks.metadata.dataset_version}) on fields: [${driftedFields.join(', ')}]. Verify with: python -m backend.scripts.validate_dataset --file data/benchmarks.json --strict-audit --print-golden-master`
+  );
+
+  // 5. Overflow > 1,000,000 MW rejected cleanly with HTTP 422 + requestId
   await assert.rejects(
     exportsForClient.fetchEstimate({
       facility_mw: 1_000_001,
