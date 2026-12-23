@@ -18,6 +18,17 @@ DATASET: BenchmarkDataset = JsonBenchmarkLoader(default_benchmarks_path()).load(
 COOLING_TYPES: tuple[CoolingType, ...] = ("air-cooled", "liquid-cooled", "hybrid")
 COOLING_STRATEGY = st.sampled_from(COOLING_TYPES)
 
+_UTIL_BENCHMARKS = tuple(DATASET.get_cooling_assumptions(ct)[1] for ct in COOLING_TYPES)
+MIN_REF_UTIL_LOW: float = min(item.low for item in _UTIL_BENCHMARKS)
+REF_UTIL_CENTRAL: float = _UTIL_BENCHMARKS[0].central
+MAX_REF_UTIL_HIGH: float = max(item.high for item in _UTIL_BENCHMARKS)
+HIGH_UTIL_BOUNDARIES: tuple[float, ...] = tuple(
+    sorted({MAX_REF_UTIL_HIGH, min(100.0, (MAX_REF_UTIL_HIGH + 100.0) / 2.0), 100.0})
+)
+DOMAIN_EXTREME_UTILIZATIONS: tuple[float, ...] = tuple(
+    sorted({0.0, MIN_REF_UTIL_LOW, REF_UTIL_CENTRAL, MAX_REF_UTIL_HIGH, 100.0})
+)
+
 
 def _with_assumption_overrides(
     dataset: BenchmarkDataset,
@@ -143,7 +154,11 @@ def test_linear_proportionality_and_payback_scale_invariance(
 @given(
     facility_mw=st.floats(min_value=0.5, max_value=1000.0, allow_nan=False, allow_infinity=False),
     current_utilization_pct=st.floats(
-        min_value=0.0, max_value=64.0, allow_nan=False, allow_infinity=False
+        min_value=0.0,
+        max_value=MIN_REF_UTIL_LOW,
+        exclude_max=True,
+        allow_nan=False,
+        allow_infinity=False,
     ),
     cooling_type=COOLING_STRATEGY,
     factor=st.floats(min_value=1.05, max_value=1.40, allow_nan=False, allow_infinity=False),
@@ -157,9 +172,9 @@ def test_payback_monotonicity_under_assumption_shifts(
     """Block 2A — Monotonía del payback ante perturbaciones de supuestos financieros.
 
     (1) Condición matemática:
-        Con `facility_mw`, `cooling_type` y `current_utilization_pct < utilization_benchmark.low`
-        (garantizando `stranded_capacity_mw > 0` y `recoverable_value_usd > 0` en los 3
-        escenarios) y multiplicador `factor > 1.0`:
+        Con `facility_mw`, `cooling_type` y `current_utilization_pct < ref_utilization.low`
+        (derivado dinámicamente del dataset cargado, garantizando `stranded_capacity_mw > 0`
+        y `recoverable_value_usd > 0` en los 3 escenarios) y multiplicador `factor > 1.0`:
         - Incrementar `ASM-010` (`recovery_implementation_cost_per_mw`) incrementa
           monotónicamente `estimated_recovery_time_months` en `(low, central, high)`.
         - Incrementar `ASM-009` (`recoverable_share_pct`), `ASM-007` (`electricity_cost_kwh`) o
@@ -222,7 +237,7 @@ def test_payback_monotonicity_under_assumption_shifts(
 
 
 @pytest.mark.parametrize("cooling_type", COOLING_TYPES)
-@pytest.mark.parametrize("current_utilization_pct", [80.0, 90.0, 100.0])
+@pytest.mark.parametrize("current_utilization_pct", HIGH_UTIL_BOUNDARIES)
 def test_payback_boundary_high_utilization_and_zero_recoverable(
     cooling_type: CoolingType,
     current_utilization_pct: float,
@@ -232,13 +247,13 @@ def test_payback_boundary_high_utilization_and_zero_recoverable(
     (1) Condición matemática:
         - Cuando `stranded_capacity_mw == (0, 0, 0)` (en el dataset vivo con
           `current_utilization_pct == 100.0`, o con `pue == 1.0` y
-          `current_utilization_pct >= utilization_benchmark.high`), el motor evita la división
+          `current_utilization_pct >= ref_utilization.high`), el motor evita la división
           por cero y retorna exactamente `estimated_recovery_time_months == (0.0, 0.0, 0.0)`.
         - Cuando `recoverable_share_pct == (0.0, 0.0, 0.0)` con `stranded_capacity_mw > 0`, el
           motor retorna exactamente `(0.0, 0.0, 0.0)` sin `NaN` ni `Inf`.
-        - En el dataset vivo con `80.0 <= current_utilization_pct < 100.0`, `utilization_gap == 0`
-          pero `thermal_overhead > 0` (`pue > 1.0`), por lo que el payback sigue siendo finito y
-          no negativo.
+        - En el dataset vivo con `ref_utilization.high <= current_utilization_pct < 100.0`,
+          `utilization_gap == 0` pero `thermal_overhead > 0` (`pue > 1.0`), por lo que el
+          payback sigue siendo finito y no negativo.
 
     (2) Excepciones de borde:
         Esta prueba documenta explícitamente la diferencia entre `utilization_gap == 0` con
@@ -256,7 +271,7 @@ def test_payback_boundary_high_utilization_and_zero_recoverable(
         cooling_type=cooling_type,
     )
 
-    # Case 1: Live dataset at or above benchmark high (80%, 90%, 100%)
+    # Case 1: Live dataset at or above ref_utilization.high (up to 100%)
     live_out = run_full_estimate(inputs, DATASET).outputs
     for v in (
         live_out.estimated_recovery_time_months.low,
@@ -329,9 +344,9 @@ def test_oat_sensitivity_drivers_stability(
           (`recovery_implementation_cost_per_mw`).
 
     (2) Excepciones de borde:
-        Cuando `current_utilization_pct >= utilization_benchmark.high` (p. ej. 80–99.9 %), el
-        driver de utilización puede tener `impact_usd_delta == 0.0`, pero sigue presente con
-        valor finito no negativo y orden determinista por `variable` ante empates.
+        Cuando `current_utilization_pct >= ref_utilization.high`, el driver de utilización
+        puede tener `impact_usd_delta == 0.0`, pero sigue presente con valor finito no negativo
+        y orden determinista por `variable` ante empates.
 
     (3) Justificación de dominio:
         El gráfico Tornado (RF9) mide sensibilidad sobre la pérdida financiera bruta anual
@@ -369,7 +384,7 @@ def test_oat_sensitivity_drivers_stability(
 
 
 @pytest.mark.parametrize("facility_mw", [1e-6, DEFAULT_ENGINE_CONSTANTS.max_safe_facility_mw])
-@pytest.mark.parametrize("current_utilization_pct", [0.0, 65.0, 72.5, 80.0, 100.0])
+@pytest.mark.parametrize("current_utilization_pct", DOMAIN_EXTREME_UTILIZATIONS)
 @pytest.mark.parametrize("cooling_type", COOLING_TYPES)
 def test_domain_extremes_stability_and_sensitivity_invariants(
     facility_mw: float,
@@ -380,7 +395,8 @@ def test_domain_extremes_stability_and_sensitivity_invariants(
 
     (1) Condición matemática:
         En los extremos `facility_mw in {1e-6, 1_000_000}` y `current_utilization_pct in
-        {0.0, 65.0, 72.5, 80.0, 100.0}` para los 3 `cooling_type`:
+        {0.0, min_ref_low, ref_central, max_ref_high, 100.0}` (derivados dinámicamente del
+        dataset cargado) para los 3 `cooling_type`:
         - Ejecución sin excepciones ni desbordamiento float64.
         - Todos los rangos de salida, KPIs y spreads OAT son finitos (`math.isfinite`) y no
           negativos.
@@ -394,7 +410,8 @@ def test_domain_extremes_stability_and_sensitivity_invariants(
     (3) Justificación de dominio:
         Asegura robustez numérica en los límites exactos aceptados por `EstimateInput` (desde
         micro-edge hasta el techo seguro de 1 TW) y en los puntos críticos de quiebre del
-        benchmark de utilización (low=65 %, central=72.5 %, high=80 %).
+        benchmark de utilización (`ref_utilization.low`, `ref_utilization.central`,
+        `ref_utilization.high`).
     """
     result = run_full_estimate(
         EstimateInput(
