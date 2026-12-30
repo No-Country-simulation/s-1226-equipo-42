@@ -3,100 +3,98 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 export interface CountUpValueProps {
   value: number;
   format: (value: number) => string;
-  /** Duration for discrete changes (e.g., preset click or cooling switch). Default 120 ms. */
+  /** Retained for backwards-compatible props. */
   durationMs?: number;
   className?: string;
   style?: CSSProperties;
   title?: string;
 }
 
-const RAPID_BURST_THRESHOLD_MS = 350;
+const DAMPING_FACTOR = 0.35;
+const MAX_TRANSITION_MS = 160;
 
 /**
- * Burst-aware zero-dependency numeric display (`tabular-nums`).
- * - Rapid consecutive updates (< 350 ms, e.g. continuous slider drag) or `prefers-reduced-motion`:
- *   cancels any active rAF and renders the exact `value` immediately (0 ms) so Hero KPI never
- *   contradicts `Central exacto`, ranges, or racks on the same frame.
- * - Discrete changes (>= 350 ms apart): short 120 ms easeOutCubic interpolation strictly clamped
- *   between `[min(from, to), max(from, to)]` (mathematically impossible to overshoot or flash $0).
+ * Exponentially damped 60fps rAF speedometer display (`tabular-nums whitespace-nowrap`).
+ * - Always chases the latest `value` each frame (`current += (target - current) * 0.35`) with a
+ *   gap-proportional stop threshold and 160 ms hard cap so landing on `$0,00` snaps cleanly
+ *   without phantom tail residuals (`-$11,32 K`, `-$2,42`, `-$0,04`).
+ * - Renders exact `value` immediately on SSR or when `prefers-reduced-motion: reduce` is active.
  */
 export function CountUpValue({
   value,
   format,
-  durationMs = 120,
   className = '',
   style,
   title,
 }: CountUpValueProps) {
-  const [displayValue, setDisplayValue] = useState<number>(value);
-  const currentRef = useRef<number>(value);
-  const lastChangeAtRef = useRef<number>(0);
+  const safeValue = Number.isFinite(value) ? value : 0;
+  const [displayValue, setDisplayValue] = useState<number>(safeValue);
+  const currentRef = useRef<number>(safeValue);
+  const targetRef = useRef<number>(safeValue);
+  const initialGapRef = useRef<number>(0);
+  const startedAtRef = useRef<number>(0);
   const rafRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (rafRef.current !== null) {
-      window.cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-
-    const now = performance.now();
-    const elapsedSinceLast = lastChangeAtRef.current > 0 ? now - lastChangeAtRef.current : Infinity;
-    lastChangeAtRef.current = now;
-
-    const startVal = currentRef.current;
-    const endVal = value;
+    targetRef.current = safeValue;
+    initialGapRef.current = Math.abs(safeValue - currentRef.current);
+    startedAtRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
     const prefersReducedMotion =
-      typeof window !== 'undefined' &&
+      typeof window === 'undefined' ||
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    const isRapidBurst = elapsedSinceLast < RAPID_BURST_THRESHOLD_MS;
-
-    if (
-      prefersReducedMotion ||
-      isRapidBurst ||
-      durationMs <= 0 ||
-      Math.abs(endVal - startVal) < 1e-6
-    ) {
-      currentRef.current = endVal;
-      setDisplayValue(endVal);
-      return;
-    }
-
-    const lowBound = Math.min(startVal, endVal);
-    const highBound = Math.max(startVal, endVal);
-    const startedAt = now;
-
-    const tick = (frameTime: number) => {
-      const progress = Math.min(1, Math.max(0, (frameTime - startedAt) / durationMs));
-      const eased = 1 - (1 - progress) ** 3;
-      const rawNext = startVal + (endVal - startVal) * eased;
-      const clamped = Math.max(lowBound, Math.min(highBound, rawNext));
-
-      currentRef.current = clamped;
-      setDisplayValue(clamped);
-
-      if (progress < 1) {
-        rafRef.current = window.requestAnimationFrame(tick);
-      } else {
-        currentRef.current = endVal;
-        setDisplayValue(endVal);
-        rafRef.current = null;
-      }
-    };
-
-    rafRef.current = window.requestAnimationFrame(tick);
-
-    return () => {
+    if (prefersReducedMotion || !Number.isFinite(value)) {
       if (rafRef.current !== null) {
         window.cancelAnimationFrame(rafRef.current);
         rafRef.current = null;
       }
+      currentRef.current = safeValue;
+      setDisplayValue(safeValue);
+      return;
+    }
+
+    if (rafRef.current !== null) {
+      return;
+    }
+
+    const step = (frameTime: number) => {
+      const target = targetRef.current;
+      const current = currentRef.current;
+      const diff = target - current;
+      const initialGap = initialGapRef.current;
+      const stopEpsilon =
+        target === 0
+          ? Math.max(500, initialGap * 0.025)
+          : Math.max(0.01, Math.abs(target) * 0.004, initialGap * 0.012);
+
+      if (Math.abs(diff) <= stopEpsilon || frameTime - startedAtRef.current >= MAX_TRANSITION_MS) {
+        currentRef.current = target;
+        setDisplayValue(target);
+        rafRef.current = null;
+        return;
+      }
+
+      const next = current + diff * DAMPING_FACTOR;
+      currentRef.current = next;
+      setDisplayValue(next);
+      rafRef.current = window.requestAnimationFrame(step);
     };
-  }, [value, durationMs]);
+
+    rafRef.current = window.requestAnimationFrame(step);
+  }, [value]);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, []);
 
   return (
-    <span className={`tabular-nums ${className}`} style={style} title={title}>
+    <span className={`tabular-nums whitespace-nowrap ${className}`} style={style} title={title}>
       {format(displayValue)}
     </span>
   );

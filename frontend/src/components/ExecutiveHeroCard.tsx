@@ -1,8 +1,14 @@
+import { memo } from 'react';
 import { ArrowDownRight, ArrowUpRight } from 'lucide-react';
 import { IsometricRacksSvg } from './IsometricRacksSvg';
 import { CountUpValue } from './ui/CountUpValue';
 import { GlowBentoGroup, GlowCard } from './ui/GlowBento';
-import { formatCompactUsd, formatExactUsd, formatNumber } from '../utils/formatters';
+import {
+  COOLING_LABELS,
+  formatCompactUsd,
+  formatExactUsd,
+  formatNumber,
+} from '../utils/formatters';
 import type { AssumptionsResponse, EstimateDelta, EstimateOutput } from '../types/api';
 
 export interface ExecutiveHeroCardProps {
@@ -17,7 +23,11 @@ export interface ExecutiveHeroCardProps {
  * - Stable Delta Badge that handles `$0` (100% utilization) explicitly (`Math.abs(delta) > 0.005`).
  * - Real deterministic range bar (safe for `low === high === 0`) and balanced MW composition block.
  */
-export function ExecutiveHeroCard({ data, assumptions, delta }: ExecutiveHeroCardProps) {
+export const ExecutiveHeroCard = memo(function ExecutiveHeroCard({
+  data,
+  assumptions,
+  delta,
+}: ExecutiveHeroCardProps) {
   const { outputs, kpis, inputs } = data;
   const loss = outputs.annual_financial_loss_usd;
   const strandedMw = outputs.stranded_capacity_mw;
@@ -41,16 +51,25 @@ export function ExecutiveHeroCard({ data, assumptions, delta }: ExecutiveHeroCar
       ? Math.max(4, Math.min(96, ((loss.central - loss.low) / lossRangeSpan) * 100))
       : 0;
 
-  const showDelta = delta !== null && delta !== undefined && Math.abs(delta.lossDeltaUsd) > 0.005;
+  const showDelta =
+    delta !== null &&
+    delta !== undefined &&
+    Math.abs(delta.lossDeltaUsd) > 0.005 &&
+    (!delta.baselineInputs || delta.baselineInputs.facility_mw === inputs.facility_mw);
   const deltaIncreasedLoss = showDelta && delta.lossDeltaUsd > 0;
+  const deltaRefLabel =
+    showDelta && delta.baselineInputs
+      ? `vs. ${formatNumber(delta.baselineInputs.current_utilization_pct, 0)} % · ${COOLING_LABELS[delta.baselineInputs.cooling_type]}`
+      : null;
 
   const paidMw = kpis.effective_vs_paid_capacity_mw.paid_mw;
   const effectiveMw = kpis.effective_vs_paid_capacity_mw.effective_central_mw;
   const effectivePct = paidMw > 0 ? Math.max(0, Math.min(100, (effectiveMw / paidMw) * 100)) : 0;
   const strandedBarPct = Math.max(0, 100 - effectivePct);
+  const isZeroUtilization = inputs.current_utilization_pct === 0;
 
   return (
-    <section aria-labelledby="section-q1-title" className="space-y-3">
+    <section aria-labelledby="section-q1-title" className="space-y-2">
       <div className="flex items-center gap-2">
         <span className="font-mono-num text-xs font-semibold text-[var(--text-muted)]">01 ·</span>
         <h2
@@ -61,18 +80,18 @@ export function ExecutiveHeroCard({ data, assumptions, delta }: ExecutiveHeroCar
         </h2>
       </div>
 
-      <GlowBentoGroup className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+      <GlowBentoGroup className="grid grid-cols-1 gap-3.5 xl:grid-cols-12">
         {/* Card 1: Annual Financial Loss Hero */}
-        <GlowCard accent="loss" className="flex flex-col justify-between p-5 xl:col-span-4">
+        <GlowCard accent="loss" className="flex flex-col justify-between p-4 xl:col-span-4">
           <div>
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-h-[26px] flex-wrap items-center justify-between gap-2">
               <h3 className="text-xs font-medium text-[var(--text-secondary)]">
                 Pérdida anual estimada
               </h3>
               {showDelta && (
                 <span
                   data-testid="delta-badge"
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap tabular-nums"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap tabular-nums"
                   style={{
                     borderColor: deltaIncreasedLoss
                       ? 'var(--accent-loss-border)'
@@ -84,25 +103,27 @@ export function ExecutiveHeroCard({ data, assumptions, delta }: ExecutiveHeroCar
                       ? 'var(--badge-loss-text)'
                       : 'var(--badge-recovery-text)',
                   }}
-                  title="Cambio acumulado respecto al escenario inicial antes de ajustar parámetros (solo en memoria)"
+                  title={`Variación de pérdida anual (${formatCompactUsd(delta.lossDeltaUsd, { signed: 'auto' })})${deltaRefLabel ? ` ${deltaRefLabel}` : ''} — solo en memoria`}
                 >
                   {deltaIncreasedLoss ? (
-                    <ArrowUpRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden="true" />
                   ) : (
-                    <ArrowDownRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <ArrowDownRight className="h-3 w-3 shrink-0" aria-hidden="true" />
                   )}
-                  <span>{formatCompactUsd(delta.lossDeltaUsd, { signed: 'auto' })}</span>
-                  {delta.lossDeltaPct !== null && Number.isFinite(delta.lossDeltaPct) && (
+                  {delta.lossDeltaPct !== null && Number.isFinite(delta.lossDeltaPct) ? (
                     <span>
-                      ({delta.lossDeltaPct > 0 ? '+' : ''}
-                      {formatNumber(delta.lossDeltaPct, 1)}%)
+                      {delta.lossDeltaPct > 0 ? '+' : ''}
+                      {formatNumber(delta.lossDeltaPct, 1)} %
                     </span>
+                  ) : (
+                    <span>{formatCompactUsd(delta.lossDeltaUsd, { signed: 'auto' })}</span>
                   )}
+                  {deltaRefLabel && <span className="opacity-90">{deltaRefLabel}</span>}
                 </span>
               )}
             </div>
 
-            <p className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">
+            <p className="mt-1.5 text-3xl font-bold tracking-tight sm:text-4xl">
               <CountUpValue
                 value={loss.central}
                 format={(v) => formatCompactUsd(v, { signed: 'loss' })}
@@ -111,12 +132,12 @@ export function ExecutiveHeroCard({ data, assumptions, delta }: ExecutiveHeroCar
               />
             </p>
 
-            <p className="mt-1.5 text-xs text-[var(--text-secondary)] tabular-nums">
+            <p className="mt-1 text-xs text-[var(--text-secondary)] tabular-nums">
               Central exacto: {formatExactUsd(loss.central)} /año
             </p>
 
             {/* Real deterministic range position bar (handles low === high === 0 cleanly) */}
-            <div className="mt-3 space-y-1">
+            <div className="mt-2.5 space-y-1">
               {isZeroLoss ? (
                 <div
                   className="rounded-md border px-2.5 py-1.5 text-[11px] font-medium"
@@ -164,7 +185,7 @@ export function ExecutiveHeroCard({ data, assumptions, delta }: ExecutiveHeroCar
 
           {/* CapEx vs. OpEx breakdown (strictly derived from loaded ASM-008 + engine central loss) */}
           <div
-            className="mt-4 space-y-2 border-t pt-3"
+            className="mt-3 space-y-1.5 border-t pt-2.5"
             style={{ borderColor: 'var(--border-subtle)' }}
           >
             {capexIdleUsd !== null && opexEnergyUsd !== null && capexSharePct !== null ? (
@@ -172,13 +193,13 @@ export function ExecutiveHeroCard({ data, assumptions, delta }: ExecutiveHeroCar
                 <div className="flex items-center justify-between text-[11px] tabular-nums">
                   <span className="text-[var(--text-muted)]">CapEx / Infra ociosa</span>
                   <span className="font-medium text-[var(--text-primary)]">
-                    {formatCompactUsd(capexIdleUsd)} ({formatNumber(capexSharePct, 0)}%)
+                    {formatCompactUsd(capexIdleUsd)} ({formatNumber(capexSharePct, 0)} %)
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-[11px] tabular-nums">
                   <span className="text-[var(--text-muted)]">OpEx eléctrico ocioso</span>
                   <span className="font-medium text-[var(--text-primary)]">
-                    {formatCompactUsd(opexEnergyUsd)} ({formatNumber(100 - capexSharePct, 0)}%)
+                    {formatCompactUsd(opexEnergyUsd)} ({formatNumber(100 - capexSharePct, 0)} %)
                   </span>
                 </div>
                 <div
@@ -214,29 +235,30 @@ export function ExecutiveHeroCard({ data, assumptions, delta }: ExecutiveHeroCar
         </GlowCard>
 
         {/* Card 2: Stranded Capacity MW & % (balanced rhythm with MW composition indicator) */}
-        <GlowCard accent="loss" className="flex flex-col justify-between p-5 xl:col-span-3">
+        <GlowCard accent="loss" className="flex flex-col justify-between p-4 xl:col-span-3">
           <div>
             <h3 className="text-xs font-medium text-[var(--text-secondary)]">Capacidad varada</h3>
             <p
-              className="mt-2 text-2xl font-bold tracking-tight tabular-nums sm:text-3xl"
+              className="mt-1.5 text-2xl font-bold tracking-tight tabular-nums sm:text-3xl"
               style={{
                 color: strandedMw.central <= 0 ? 'var(--accent-recovery)' : 'var(--accent-loss)',
               }}
             >
               {formatNumber(strandedMw.central)} MW{' '}
               <span className="text-xl font-semibold">
-                ({formatNumber(strandedPct.central, 1)}%)
+                ({formatNumber(strandedPct.central, 1)} %)
               </span>
             </p>
-            <p className="mt-1.5 text-xs text-[var(--text-secondary)] tabular-nums">
-              {formatNumber(strandedPct.central, 1)}% de la capacidad total (
-              {formatNumber(effectiveMw)} MW activa)
+            <p className="mt-1 text-xs text-[var(--text-secondary)] tabular-nums">
+              {isZeroUtilization
+                ? `${formatNumber(strandedPct.central, 1)} % varada · Sin carga activa (0 %)`
+                : `${formatNumber(strandedPct.central, 1)} % de la capacidad total (${formatNumber(effectiveMw)} MW activa)`}
             </p>
           </div>
 
           {/* Real MW Composition block closing dead vertical gap */}
           <div
-            className="my-4 rounded-lg border p-3"
+            className="my-2.5 rounded-lg border p-2.5"
             style={{
               borderColor: 'var(--border-subtle)',
               backgroundColor: 'var(--surface-secondary)',
@@ -244,10 +266,12 @@ export function ExecutiveHeroCard({ data, assumptions, delta }: ExecutiveHeroCar
           >
             <div className="flex items-center justify-between text-[11px] font-medium tabular-nums">
               <span style={{ color: 'var(--accent-recovery)' }}>
-                Activa {formatNumber(effectivePct, 1)}%
+                {isZeroUtilization
+                  ? `Margen no varado ${formatNumber(effectivePct, 1)} %`
+                  : `Activa ${formatNumber(effectivePct, 1)} %`}
               </span>
               <span style={{ color: 'var(--accent-loss)' }}>
-                Varada {formatNumber(strandedBarPct, 1)}%
+                Varada {formatNumber(strandedBarPct, 1)} %
               </span>
             </div>
             <div
@@ -271,25 +295,26 @@ export function ExecutiveHeroCard({ data, assumptions, delta }: ExecutiveHeroCar
               />
             </div>
             <p className="mt-1.5 text-[10.5px] text-[var(--text-muted)] tabular-nums">
-              {formatNumber(effectiveMw)} MW productivos · {formatNumber(strandedMw.central)} MW sin
-              cómputo
+              {isZeroUtilization
+                ? `Sin carga activa (0 %) · ${formatNumber(effectiveMw)} MW margen no varado`
+                : `${formatNumber(effectiveMw)} MW productivos · ${formatNumber(strandedMw.central)} MW sin cómputo`}
             </p>
           </div>
 
           <div
-            className="space-y-2 border-t pt-3 text-xs tabular-nums"
+            className="space-y-1.5 border-t pt-2.5 text-xs tabular-nums"
             style={{ borderColor: 'var(--border-subtle)' }}
           >
             <div className="flex justify-between">
               <span className="text-[var(--text-muted)]">Escenario bajo</span>
               <span className="font-medium text-[var(--text-primary)]">
-                {formatNumber(strandedMw.low)} MW ({formatNumber(strandedPct.low, 1)}%)
+                {formatNumber(strandedMw.low)} MW ({formatNumber(strandedPct.low, 1)} %)
               </span>
             </div>
             <div className="flex justify-between">
               <span className="text-[var(--text-muted)]">Escenario alto</span>
               <span className="font-medium text-[var(--text-primary)]">
-                {formatNumber(strandedMw.high)} MW ({formatNumber(strandedPct.high, 1)}%)
+                {formatNumber(strandedMw.high)} MW ({formatNumber(strandedPct.high, 1)} %)
               </span>
             </div>
             <div className="flex justify-between">
@@ -317,4 +342,4 @@ export function ExecutiveHeroCard({ data, assumptions, delta }: ExecutiveHeroCar
       </GlowBentoGroup>
     </section>
   );
-}
+});

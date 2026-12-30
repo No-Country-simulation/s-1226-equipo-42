@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { GlowCard } from './ui/GlowBento';
 import { COOLING_LABELS, formatNumber } from '../utils/formatters';
 import type { CoolingType } from '../types/api';
@@ -26,23 +26,27 @@ const VB_H = 148;
  * Pure lightweight SVG isometric rack topology (tightly framed for visual prominence),
  * local CAD crosshair, high-contrast thermal flow lines, and edge-case clarifying micro-note.
  */
-export function IsometricRacksSvg({
+export const IsometricRacksSvg = memo(function IsometricRacksSvg({
   paidMw,
   effectiveMw,
   strandedMw,
   strandedPct,
   currentUtilizationPct,
-  benchmarkCentralPct,
   gapPct,
   coolingType,
 }: IsometricRacksSvgProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [crosshair, setCrosshair] = useState<{ x: number; y: number } | null>(null);
 
-  const effectivePct = paidMw > 0 ? Math.max(0, Math.min(100, (effectiveMw / paidMw) * 100)) : 0;
-  const clampedStrandedPct = Math.max(0, Math.min(100, strandedPct));
+  const safePaidMw = Number.isFinite(paidMw) ? paidMw : 0;
+  const safeEffectiveMw = Number.isFinite(effectiveMw) ? effectiveMw : 0;
+  const safeStrandedMw = Number.isFinite(strandedMw) ? strandedMw : 0;
+  const safeStrandedPct = Number.isFinite(strandedPct) ? strandedPct : 0;
+  const effectivePct =
+    safePaidMw > 0 ? Math.max(0, Math.min(100, (safeEffectiveMw / safePaidMw) * 100)) : 0;
+  const clampedStrandedPct = Math.max(0, Math.min(100, safeStrandedPct));
   const strandedRacks =
-    strandedMw <= 0
+    safeStrandedMw <= 0
       ? 0
       : Math.min(TOTAL_RACKS, Math.max(1, Math.round((clampedStrandedPct / 100) * TOTAL_RACKS)));
   const activeRacks = TOTAL_RACKS - strandedRacks;
@@ -94,11 +98,15 @@ export function IsometricRacksSvg({
         ? 'var(--accent-neutral)'
         : 'var(--border-strong)';
 
-  const showEdgeClarification = currentUtilizationPct === 0 || gapPct >= 0;
-  const edgeClarificationText =
-    currentUtilizationPct === 0
-      ? 'Con 0 % de uso, la fracción activa refleja el margen no varado según el techo del benchmark efectivo.'
-      : 'Aun por encima del benchmark central, el overhead térmico (PUE) e incertidumbre de rango generan capacidad varada residual.';
+  const prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const isZeroUtilization = currentUtilizationPct === 0;
+  const showEdgeClarification = isZeroUtilization || gapPct >= 0;
+  const edgeClarificationText = isZeroUtilization
+    ? 'Con 0 % de uso, no hay carga productiva activa: el complemento refleja margen no varado según el techo del benchmark.'
+    : 'Aun por encima del benchmark central, el overhead térmico (PUE) e incertidumbre de rango generan capacidad varada residual.';
 
   function handlePointerMove(event: ReactPointerEvent<SVGSVGElement>) {
     if (event.pointerType === 'touch') return;
@@ -124,7 +132,7 @@ export function IsometricRacksSvg({
   return (
     <GlowCard
       accent="neutral"
-      className="flex h-full flex-col justify-between p-5"
+      className="flex h-full flex-col justify-between p-4"
       aria-label={`Distribución de capacidad: ${formatNumber(effectivePct, 1)}% efectiva (${formatNumber(effectiveMw)} MW) y ${formatNumber(clampedStrandedPct, 1)}% varada (${formatNumber(strandedMw)} MW)`}
     >
       <div className="flex items-start justify-between gap-2">
@@ -149,7 +157,7 @@ export function IsometricRacksSvg({
             style={{ backgroundColor: 'var(--accent-neutral)' }}
             aria-hidden="true"
           />
-          {formatNumber(currentUtilizationPct, 1)}% uso
+          {isZeroUtilization ? 'Sin carga (0 %)' : `${formatNumber(currentUtilizationPct, 1)} % uso`}
         </span>
       </div>
 
@@ -208,8 +216,8 @@ export function IsometricRacksSvg({
             style={{ animationDirection: 'reverse' }}
           />
 
-          {/* Isometric Racks */}
-          {racks.map(({ key, x, y, isStranded }) => {
+          {/* Isometric Racks (physical 3D wave: stranded cubes lift -3.5px with 9ms cascade) */}
+          {racks.map(({ key, x, y, isStranded }, idx) => {
             const topColor = isStranded ? 'var(--rack-stranded-top)' : 'var(--rack-active-top)';
             const leftColor = isStranded ? 'var(--rack-stranded-left)' : 'var(--rack-active-left)';
             const rightColor = isStranded
@@ -223,30 +231,40 @@ export function IsometricRacksSvg({
             const leftPts = `${x - rackW},${y - rackH + rackD} ${x},${y - rackH + rackD * 2} ${x},${y + rackD * 2} ${x - rackW},${y + rackD}`;
             const rightPts = `${x},${y - rackH + rackD * 2} ${x + rackW},${y - rackH + rackD} ${x + rackW},${y + rackD} ${x},${y + rackD * 2}`;
 
+            const cubeStyle = prefersReducedMotion
+              ? undefined
+              : {
+                  transform: isStranded ? 'translateY(-3.5px)' : 'translateY(0px)',
+                  filter: isStranded ? 'drop-shadow(0 3px 3px rgba(244, 63, 94, 0.28))' : 'none',
+                  transition:
+                    'transform 220ms cubic-bezier(0.22, 1, 0.36, 1), filter 220ms ease',
+                  transitionDelay: `${idx * 9}ms`,
+                };
+
             return (
-              <g key={key}>
+              <g key={key} style={cubeStyle}>
                 <polygon
                   points={leftPts}
                   fill={leftColor}
-                  fillOpacity="0.92"
+                  fillOpacity="0.94"
                   stroke={strokeColor}
-                  strokeWidth="0.7"
+                  strokeWidth="0.9"
                   className="ns-rack-transition"
                 />
                 <polygon
                   points={rightPts}
                   fill={rightColor}
-                  fillOpacity="0.96"
+                  fillOpacity="0.97"
                   stroke={strokeColor}
-                  strokeWidth="0.7"
+                  strokeWidth="0.9"
                   className="ns-rack-transition"
                 />
                 <polygon
                   points={topPts}
                   fill={topColor}
-                  fillOpacity="0.98"
+                  fillOpacity="1"
                   stroke={strokeColor}
-                  strokeWidth="0.8"
+                  strokeWidth="1.05"
                   className="ns-rack-transition"
                 />
                 <line
@@ -271,11 +289,29 @@ export function IsometricRacksSvg({
             );
           })}
 
-          {/* Corner legend & CAD axis tags (WCAG AA high contrast in Light & Dark) */}
-          <text x="30" y="140" fontSize="10" fontWeight="700" fill="var(--badge-recovery-text)">
-            Activa ({activeRacks})
+          {/* Corner legend & CAD axis tags (high contrast halo in Light & Dark) */}
+          <text
+            x="30"
+            y="140"
+            fontSize="10"
+            fontWeight="700"
+            fill="var(--badge-recovery-text)"
+            stroke="var(--surface-primary)"
+            strokeWidth="2.4"
+            paintOrder="stroke"
+          >
+            {isZeroUtilization ? `Margen no varado (${activeRacks})` : `Activa (${activeRacks})`}
           </text>
-          <text x="232" y="24" fontSize="10" fontWeight="700" fill="var(--badge-loss-text)">
+          <text
+            x="232"
+            y="24"
+            fontSize="10"
+            fontWeight="700"
+            fill="var(--badge-loss-text)"
+            stroke="var(--surface-primary)"
+            strokeWidth="2.4"
+            paintOrder="stroke"
+          >
             Varada ({strandedRacks})
           </text>
           <text x="30" y="20" fontSize="8.5" fontWeight="600" fill="var(--text-secondary)" opacity="0.9">
@@ -325,32 +361,10 @@ export function IsometricRacksSvg({
         </svg>
       </div>
 
-      {/* External legend row ABOVE pure visual bar so narrow percentages never clip */}
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold tabular-nums">
-          <span
-            className="inline-flex items-center gap-1.5"
-            style={{ color: 'var(--accent-recovery)' }}
-          >
-            <span
-              className="h-2 w-2 shrink-0 rounded-full"
-              style={{ backgroundColor: 'var(--accent-recovery-strong)' }}
-              aria-hidden="true"
-            />
-            {formatNumber(effectivePct, 1)}% Efectiva ({formatNumber(effectiveMw)} MW)
-          </span>
-          <span className="inline-flex items-center gap-1.5" style={{ color: 'var(--accent-loss)' }}>
-            <span
-              className="h-2 w-2 shrink-0 rounded-full"
-              style={{ backgroundColor: 'var(--accent-loss-strong)' }}
-              aria-hidden="true"
-            />
-            {formatNumber(clampedStrandedPct, 1)}% Varada ({formatNumber(strandedMw)} MW)
-          </span>
-        </div>
-
+      {/* Compact visual bar + single sober micro-legend (zero duplication of sibling card MW/%) */}
+      <div className="space-y-1.5">
         <div
-          className="flex h-2.5 w-full overflow-hidden rounded-full border"
+          className="flex h-2 w-full overflow-hidden rounded-full border"
           style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--surface-subtle)' }}
           aria-hidden="true"
         >
@@ -370,17 +384,9 @@ export function IsometricRacksSvg({
           />
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] tabular-nums">
-          <span>
-            Brecha vs. benchmark ({formatNumber(benchmarkCentralPct, 0)}%):{' '}
-            <strong className="text-[var(--text-secondary)]">
-              {gapPct > 0 ? `+${formatNumber(gapPct, 1)}` : formatNumber(gapPct, 1)} p.p.
-            </strong>
-          </span>
-          <span>
-            {formatNumber(effectiveMw)} / {formatNumber(paidMw)} MW
-          </span>
-        </div>
+        <p className="text-[11px] text-[var(--text-muted)]">
+          Cada bloque = 5 % de la capacidad instalada
+        </p>
 
         {showEdgeClarification && (
           <p className="text-[10.5px] leading-snug text-[var(--text-muted)]">
@@ -390,4 +396,4 @@ export function IsometricRacksSvg({
       </div>
     </GlowCard>
   );
-}
+});

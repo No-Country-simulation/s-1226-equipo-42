@@ -1,11 +1,14 @@
-import { ArrowRight, BarChart3, Info } from 'lucide-react';
+import { memo } from 'react';
+import { ArrowRight, BarChart3, CheckCircle2, Info } from 'lucide-react';
 import { GlowBentoGroup, GlowCard } from './ui/GlowBento';
 import { WarmTooltip, WarmTooltipGroup } from './ui/WarmTooltip';
 import {
   formatCompactUsd,
   formatExactUsd,
   formatNumber,
+  formatTornadoExecutiveSummary,
   formatUnit,
+  localizeCoolingText,
 } from '../utils/formatters';
 import type { SensitivityItem } from '../types/api';
 
@@ -20,7 +23,7 @@ export interface SensitivityTornadoProps {
  * True-scale divergent Tornado chart: all 4 drivers share a single `globalMaxAbsImpact`
  * and fixed-width bar tracks so a 12x stronger driver renders 12x wider (real funnel shape).
  */
-export function SensitivityTornado({
+export const SensitivityTornado = memo(function SensitivityTornado({
   items,
   assumptionsUsedCount,
   onInspectAssumptions,
@@ -32,9 +35,20 @@ export function SensitivityTornado({
       const totalSpan = Math.abs(item.high_output_usd - item.low_output_usd);
       const lowPct = item.central_output_usd > 0 ? (lowDelta / item.central_output_usd) * 100 : 0;
       const highPct = item.central_output_usd > 0 ? (highDelta / item.central_output_usd) * 100 : 0;
-      return { ...item, lowDelta, highDelta, totalSpan, lowPct, highPct };
+      return {
+        ...item,
+        label: localizeCoolingText(item.label),
+        lowDelta,
+        highDelta,
+        totalSpan,
+        lowPct,
+        highPct,
+      };
     })
     .sort((a, b) => b.totalSpan - a.totalSpan || a.rank - b.rank);
+
+  const executiveSummary = formatTornadoExecutiveSummary(items);
+  const isZeroImpact = enriched.every((item) => item.totalSpan <= 0.005);
 
   // Single global maximum across all 4 drivers (left & right wings) for exact visual proportion
   const globalMaxAbsImpact = Math.max(
@@ -87,13 +101,47 @@ export function SensitivityTornado({
             </div>
           </div>
 
-          {/* Divergent Tornado Bars: fixed-width label columns + uniform 1fr tracks for true proportion */}
-          <WarmTooltipGroup openDelayMs={400} warmWindowMs={600}>
+          {/* Dynamic 1-line executive takeaway */}
+          <p
+            data-testid="tornado-executive-summary"
+            className="mt-3 rounded-lg border px-3 py-2 text-xs font-medium text-[var(--text-primary)]"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--surface-secondary)',
+            }}
+          >
+            {executiveSummary}
+          </p>
+
+          {/* Divergent Tornado Bars (or compact zero-impact state when stranded capacity = 0 MW) */}
+          {isZeroImpact ? (
             <div
-              className="mt-5 space-y-3"
-              role="list"
-              aria-label="Drivers de sensibilidad ordenados por impacto"
+              data-testid="tornado-zero-state"
+              className="mt-4 flex items-center gap-3 rounded-lg border px-4 py-3 text-xs"
+              style={{
+                borderColor: 'var(--accent-recovery-border)',
+                backgroundColor: 'var(--accent-recovery-soft)',
+                color: 'var(--text-primary)',
+              }}
             >
+              <CheckCircle2
+                className="h-4 w-4 shrink-0"
+                style={{ color: 'var(--accent-recovery)' }}
+                aria-hidden="true"
+              />
+              <p className="text-[var(--text-secondary)]">
+                Los {enriched.length} drivers OAT tienen impacto{' '}
+                <strong className="font-mono-num text-[var(--text-primary)]">$0,00</strong> porque
+                no existe capacidad varada en este escenario.
+              </p>
+            </div>
+          ) : (
+            <WarmTooltipGroup openDelayMs={400} warmWindowMs={600}>
+              <div
+                className="mt-5 space-y-3"
+                role="list"
+                aria-label="Drivers de sensibilidad ordenados por impacto"
+              >
               {enriched.map((item, idx) => {
                 const absLow = Math.abs(item.lowDelta);
                 const absHigh = Math.abs(item.highDelta);
@@ -198,8 +246,9 @@ export function SensitivityTornado({
                   </div>
                 );
               })}
-            </div>
-          </WarmTooltipGroup>
+              </div>
+            </WarmTooltipGroup>
+          )}
 
           {/* Expandable technical audit details per driver */}
           <div
@@ -284,4 +333,4 @@ export function SensitivityTornado({
       </GlowBentoGroup>
     </section>
   );
-}
+});

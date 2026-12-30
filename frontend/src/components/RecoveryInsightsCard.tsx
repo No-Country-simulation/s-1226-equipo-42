@@ -1,16 +1,23 @@
+import { memo } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { CountUpValue } from './ui/CountUpValue';
 import { GlowBentoGroup, GlowCard } from './ui/GlowBento';
 import {
   COOLING_LABELS,
+  PAYBACK_NOT_APPLICABLE_LABEL,
   formatCompactUsd,
   formatExactUsd,
+  formatFixedNumber,
   formatNumber,
+  formatUltraCompactUsd,
+  isPaybackNotApplicable,
 } from '../utils/formatters';
 import type { EstimateOutput } from '../types/api';
 
 export interface ScenarioComparisonChartProps {
   data: EstimateOutput;
+  /** Optional 0% anchor ceiling (USD/year) so bars physically rise/fall like a live equalizer. */
+  scaleCeilingUsd?: number;
   className?: string;
 }
 
@@ -21,6 +28,7 @@ export interface ScenarioComparisonChartProps {
  */
 export function ScenarioComparisonChart({
   data,
+  scaleCeilingUsd,
   className = '',
 }: ScenarioComparisonChartProps) {
   const { outputs } = data;
@@ -34,10 +42,20 @@ export function ScenarioComparisonChart({
   ] as const;
 
   const isZeroState = loss.high <= 0 && recovery.high <= 0;
-  const maxChartValue = Math.max(1, loss.high, recovery.high);
+  const safeCeiling =
+    scaleCeilingUsd !== undefined && Number.isFinite(scaleCeilingUsd) ? scaleCeilingUsd : 0;
+  const localMax = Math.max(
+    1,
+    Number.isFinite(loss.high) ? loss.high : 0,
+    Number.isFinite(recovery.high) ? recovery.high : 0
+  );
+  const maxChartValue = Math.max(localMax, safeCeiling);
 
   return (
-    <GlowCard accent="neutral" className={`flex flex-col justify-between p-5 ${className}`}>
+    <GlowCard
+      accent="neutral"
+      className={`flex flex-col justify-between px-3 py-3.5 sm:p-4 ${className}`}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-xs font-medium text-[var(--text-secondary)]">
           Pérdida vs. Valor recuperable por escenario
@@ -107,7 +125,7 @@ export function ScenarioComparisonChart({
           aria-label="Gráfico de barras agrupadas comparando pérdida anual y valor recuperable en escenarios bajo, central y alto"
         >
           {/* Fixed-height bar plot area with subtle gridlines */}
-          <div className="relative h-[176px] w-full pt-5">
+          <div className="relative h-[156px] w-full pt-5">
             {/* Subtle horizontal reference lines */}
             <div
               className="pointer-events-none absolute inset-x-0 top-5 bottom-0 flex flex-col justify-between"
@@ -122,31 +140,37 @@ export function ScenarioComparisonChart({
               ))}
             </div>
 
-            <div className="relative z-10 grid h-full min-w-0 grid-cols-3 items-end gap-1.5 sm:gap-6">
+            <div className="relative z-10 grid h-full min-w-0 grid-cols-3 items-end gap-1.5 sm:gap-5">
               {scenarios.map((scenario) => {
-                const lossPct =
-                  scenario.loss > 0 ? Math.max(4, (scenario.loss / maxChartValue) * 100) : 0;
-                const recPct =
-                  scenario.recovery > 0 ? Math.max(4, (scenario.recovery / maxChartValue) * 100) : 0;
+                const lossHeight =
+                  scenario.loss > 0
+                    ? `max(3px, ${Math.min(100, (scenario.loss / maxChartValue) * 100)}%)`
+                    : '0px';
+                const recHeight =
+                  scenario.recovery > 0
+                    ? `max(3px, ${Math.min(100, (scenario.recovery / maxChartValue) * 100)}%)`
+                    : '0px';
 
                 return (
                   <div
                     key={scenario.key}
-                    className="flex h-full min-w-0 items-end justify-center gap-1 sm:gap-3.5"
+                    className="flex h-full min-w-0 items-end justify-center gap-1 sm:gap-3"
                   >
                     {/* Annual Loss Bar Column */}
-                    <div className="flex h-full min-w-0 flex-1 max-w-[78px] flex-col items-center justify-end">
+                    <div className="flex h-full min-w-0 flex-1 max-w-[96px] flex-col items-center justify-end">
                       <span
-                        className="mb-1 text-[10px] font-semibold whitespace-nowrap text-[var(--text-primary)] tabular-nums sm:text-[11px]"
+                        data-testid="scenario-bar-label"
+                        className="mb-1 text-[9px] font-semibold tracking-tight whitespace-nowrap text-[var(--text-primary)] tabular-nums sm:text-[10.5px]"
                         title={`${scenario.label} — Pérdida anual: ${formatExactUsd(scenario.loss)}`}
                       >
-                        {formatCompactUsd(scenario.loss)}
+                        <span className="sm:hidden">{formatUltraCompactUsd(scenario.loss)}</span>
+                        <span className="hidden sm:inline">{formatCompactUsd(scenario.loss)}</span>
                       </span>
-                      <div className="flex h-[126px] w-full items-end justify-center">
+                      <div className="flex h-[108px] w-full items-end justify-center">
                         <div
-                          className="ns-bar-smooth w-full max-w-[44px] rounded-t-md"
+                          className="w-full max-w-[44px] rounded-t-md transition-[height] duration-100 ease-out"
                           style={{
-                            height: `${lossPct}%`,
+                            height: lossHeight,
                             backgroundColor: 'var(--accent-loss-strong)',
                           }}
                           title={`${scenario.label} — Pérdida anual: ${formatExactUsd(scenario.loss)}`}
@@ -155,18 +179,22 @@ export function ScenarioComparisonChart({
                     </div>
 
                     {/* Recoverable Value Bar Column */}
-                    <div className="flex h-full min-w-0 flex-1 max-w-[78px] flex-col items-center justify-end">
+                    <div className="flex h-full min-w-0 flex-1 max-w-[96px] flex-col items-center justify-end">
                       <span
-                        className="mb-1 text-[10px] font-semibold whitespace-nowrap text-[var(--text-secondary)] tabular-nums sm:text-[11px]"
+                        data-testid="scenario-bar-label"
+                        className="mb-1 text-[9px] font-semibold tracking-tight whitespace-nowrap text-[var(--text-secondary)] tabular-nums sm:text-[10.5px]"
                         title={`${scenario.label} — Valor recuperable: ${formatExactUsd(scenario.recovery)}`}
                       >
-                        {formatCompactUsd(scenario.recovery)}
+                        <span className="sm:hidden">{formatUltraCompactUsd(scenario.recovery)}</span>
+                        <span className="hidden sm:inline">
+                          {formatCompactUsd(scenario.recovery)}
+                        </span>
                       </span>
-                      <div className="flex h-[126px] w-full items-end justify-center">
+                      <div className="flex h-[108px] w-full items-end justify-center">
                         <div
-                          className="ns-bar-smooth w-full max-w-[44px] rounded-t-md"
+                          className="w-full max-w-[44px] rounded-t-md transition-[height] duration-100 ease-out"
                           style={{
-                            height: `${recPct}%`,
+                            height: recHeight,
                             backgroundColor: 'var(--accent-recovery-strong)',
                           }}
                           title={`${scenario.label} — Valor recuperable: ${formatExactUsd(scenario.recovery)}`}
@@ -228,14 +256,18 @@ export function ScenarioComparisonChart({
 
 export interface RecoveryInsightsCardProps {
   data: EstimateOutput;
+  scaleCeilingUsd?: number;
 }
 
 /**
  * Question 02: "¿Cuánto podría recuperar?"
- * Displays recoverable annual value (burst-safe CountUpValue emerald) with deterministic range bar,
+ * Displays recoverable annual value (exponentially damped CountUpValue) with deterministic range bar,
  * payback months, ScenarioComparisonChart, and 3 executive KPIs.
  */
-export function RecoveryInsightsCard({ data }: RecoveryInsightsCardProps) {
+export const RecoveryInsightsCard = memo(function RecoveryInsightsCard({
+  data,
+  scaleCeilingUsd,
+}: RecoveryInsightsCardProps) {
   const { outputs, kpis, inputs } = data;
   const loss = outputs.annual_financial_loss_usd;
   const recovery = outputs.recoverable_value_usd;
@@ -257,7 +289,7 @@ export function RecoveryInsightsCard({ data }: RecoveryInsightsCardProps) {
       : 0;
 
   return (
-    <section aria-labelledby="section-q2-title" className="space-y-3">
+    <section aria-labelledby="section-q2-title" className="space-y-2">
       <div className="flex items-center gap-2">
         <span className="font-mono-num text-xs font-semibold text-[var(--text-muted)]">02 ·</span>
         <h2
@@ -269,14 +301,14 @@ export function RecoveryInsightsCard({ data }: RecoveryInsightsCardProps) {
       </div>
 
       <GlowBentoGroup className="space-y-4">
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+        <div className="grid grid-cols-1 gap-3.5 xl:grid-cols-12">
           {/* Card 1: Annual Recoverable Value */}
-          <GlowCard accent="recovery" className="flex flex-col justify-between p-5 xl:col-span-4">
+          <GlowCard accent="recovery" className="flex flex-col justify-between p-4 xl:col-span-4">
             <div>
               <h3 className="text-xs font-medium text-[var(--text-secondary)]">
                 Valor recuperable anual
               </h3>
-              <p className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">
+              <p className="mt-1.5 text-3xl font-bold tracking-tight sm:text-4xl">
                 <CountUpValue
                   value={recovery.central}
                   format={(v) => formatCompactUsd(v, { signed: 'gain' })}
@@ -284,10 +316,10 @@ export function RecoveryInsightsCard({ data }: RecoveryInsightsCardProps) {
                   title={formatExactUsd(recovery.central)}
                 />
               </p>
-              <p className="mt-1.5 text-xs text-[var(--text-secondary)] tabular-nums">
+              <p className="mt-1 text-xs text-[var(--text-secondary)] tabular-nums">
                 {isZeroRecovery
                   ? 'Sin capacidad varada por recuperar en este punto'
-                  : `Equivale al ${formatNumber(recoverySharePct, 0)}% de la pérdida central estimada`}
+                  : `Equivale al ${formatNumber(recoverySharePct, 0)} % de la pérdida central estimada`}
               </p>
               <p className="mt-0.5 text-[11px] text-[var(--text-muted)] tabular-nums">
                 Central exacto: {formatExactUsd(recovery.central)} /año
@@ -295,7 +327,7 @@ export function RecoveryInsightsCard({ data }: RecoveryInsightsCardProps) {
             </div>
 
             <div
-              className="mt-4 space-y-1 border-t pt-3"
+              className="mt-3 space-y-1 border-t pt-2.5"
               style={{ borderColor: 'var(--border-subtle)' }}
             >
               {isZeroRecovery ? (
@@ -337,22 +369,42 @@ export function RecoveryInsightsCard({ data }: RecoveryInsightsCardProps) {
           </GlowCard>
 
           {/* Card 2: Estimated Payback Time */}
-          <GlowCard accent="neutral" className="flex flex-col justify-between p-5 xl:col-span-3">
+          <GlowCard accent="neutral" className="flex flex-col justify-between p-4 xl:col-span-3">
             <div>
               <h3 className="text-xs font-medium text-[var(--text-secondary)]">
                 Tiempo de recuperación estimado (Payback)
               </h3>
-              <p className="mt-2 text-3xl font-bold tracking-tight text-[var(--text-primary)] tabular-nums sm:text-4xl">
-                {formatNumber(payback.central, 1)}{' '}
-                <span className="text-xl font-semibold">meses</span>
-              </p>
-              <p className="mt-1.5 text-xs text-[var(--text-secondary)] tabular-nums">
-                Rango: {formatNumber(payback.low, 1)} – {formatNumber(payback.high, 1)} meses
-              </p>
+              {isZeroRecovery || isPaybackNotApplicable(payback.central, recovery.central) ? (
+                <>
+                  <p
+                    data-testid="payback-kpi-value"
+                    className="mt-1.5 whitespace-nowrap text-2xl font-bold tracking-tight text-[var(--text-primary)] sm:text-3xl"
+                  >
+                    {PAYBACK_NOT_APPLICABLE_LABEL}
+                  </p>
+                  <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                    Sin valor recuperable estimado
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p
+                    data-testid="payback-kpi-value"
+                    className="mt-1.5 whitespace-nowrap text-2xl font-bold tracking-tight text-[var(--text-primary)] tabular-nums sm:text-3xl"
+                  >
+                    {formatFixedNumber(payback.central)}{' '}
+                    <span className="text-lg font-semibold">meses</span>
+                  </p>
+                  <p className="mt-1 text-xs text-[var(--text-secondary)] tabular-nums">
+                    Rango: {formatFixedNumber(payback.low)} – {formatFixedNumber(payback.high)}{' '}
+                    meses
+                  </p>
+                </>
+              )}
             </div>
 
             <div
-              className="mt-4 border-t pt-3 text-[11px] leading-relaxed text-[var(--text-muted)]"
+              className="mt-3 border-t pt-2.5 text-[11px] leading-relaxed text-[var(--text-muted)]"
               style={{ borderColor: 'var(--border-subtle)' }}
             >
               {kpis.utilization_vs_benchmark_pct.gap_pct < 0 ? (
@@ -375,8 +427,12 @@ export function RecoveryInsightsCard({ data }: RecoveryInsightsCardProps) {
             </div>
           </GlowCard>
 
-          {/* Card 3: Native HTML/CSS Grouped Scenario Bar Chart */}
-          <ScenarioComparisonChart data={data} className="xl:col-span-5" />
+          {/* Card 3: Native HTML/CSS Grouped Scenario Bar Chart (Live Equalizer) */}
+          <ScenarioComparisonChart
+            data={data}
+            scaleCeilingUsd={scaleCeilingUsd}
+            className="xl:col-span-5"
+          />
         </div>
 
         {/* Row of 3 Mandatory Executive KPIs */}
@@ -396,8 +452,8 @@ export function RecoveryInsightsCard({ data }: RecoveryInsightsCardProps) {
           <GlowCard accent="neutral" as="div" className="px-4 py-3.5">
             <p className="text-[11px] font-medium text-[var(--text-muted)]">Brecha vs. benchmark:</p>
             <p className="mt-1 text-sm font-semibold text-[var(--text-primary)] tabular-nums">
-              {formatNumber(kpis.utilization_vs_benchmark_pct.current, 1)}% actual /{' '}
-              {formatNumber(kpis.utilization_vs_benchmark_pct.benchmark_central, 0)}% benchmark (
+              {formatNumber(kpis.utilization_vs_benchmark_pct.current, 1)} % actual /{' '}
+              {formatNumber(kpis.utilization_vs_benchmark_pct.benchmark_central, 0)} % benchmark (
               {COOLING_LABELS[inputs.cooling_type]})
             </p>
             <p className="mt-0.5 text-[11px] text-[var(--text-muted)] tabular-nums">
@@ -414,7 +470,7 @@ export function RecoveryInsightsCard({ data }: RecoveryInsightsCardProps) {
             <p className="mt-1 text-sm font-semibold text-[var(--text-primary)] tabular-nums">
               {formatNumber(kpis.effective_vs_paid_capacity_mw.effective_central_mw)} MW /{' '}
               {formatNumber(kpis.effective_vs_paid_capacity_mw.paid_mw)} MW total (
-              {formatNumber(effectivePct, 1)}% activa)
+              {formatNumber(effectivePct, 1)} % activa)
             </p>
             <p className="mt-0.5 text-[11px] text-[var(--text-muted)] tabular-nums">
               Capacidad productiva central sobre capacidad eléctrica pagada
@@ -424,4 +480,4 @@ export function RecoveryInsightsCard({ data }: RecoveryInsightsCardProps) {
       </GlowBentoGroup>
     </section>
   );
-}
+});

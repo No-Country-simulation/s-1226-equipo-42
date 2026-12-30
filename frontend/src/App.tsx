@@ -2,12 +2,12 @@ import { FormEvent, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Moon,
-  Play,
   Server,
   ShieldCheck,
   Sun,
 } from 'lucide-react';
 import { AssumptionsAuditView } from './components/AssumptionsAuditView';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExecutiveHeroCard } from './components/ExecutiveHeroCard';
 import {
   RecoveryInsightsCard,
@@ -17,7 +17,7 @@ import { SensitivityTornado } from './components/SensitivityTornado';
 import { CadCursorGrid } from './components/ui/CadCursorGrid';
 import { GlowBentoGroup, GlowCard } from './components/ui/GlowBento';
 import { LatticeLoader, type LatticeState } from './components/ui/LatticeLoader';
-import { useCalculator } from './hooks/useCalculator';
+import { parseLocaleNumber, useCalculator } from './hooks/useCalculator';
 import { ApiError } from './services/apiClient';
 import {
   MAX_FACILITY_MW,
@@ -27,7 +27,10 @@ import {
 } from './types/api';
 import {
   COOLING_LABELS,
+  formatDatasetStatus,
   formatNumber,
+  formatPaybackCell,
+  formatStaleScenarioBanner,
   formatValueWithUnit,
 } from './utils/formatters';
 
@@ -52,11 +55,17 @@ function App() {
     delta,
     isInitialLoading,
     showRefreshingIndicator,
+    isColdStart,
+    isLivePreview,
+    scaleCeilingUsd,
     error,
     health,
     assumptions,
     assumptionsLoading,
+    revalidateFeedback,
     submitNow,
+    commitNow,
+    resetToBaseCase,
     refreshAssumptions,
   } = useCalculator({
     facility_mw: 20,
@@ -74,7 +83,7 @@ function App() {
   }
 
   const data = result?.data;
-  const scenarioRows: Array<{ label: string; value: RangeValue }> = data
+  const scenarioRows: Array<{ label: string; value: RangeValue; isPayback?: boolean }> = data
     ? [
         { label: 'Capacidad varada (%)', value: data.outputs.stranded_capacity_pct },
         { label: 'Capacidad varada (MW)', value: data.outputs.stranded_capacity_mw },
@@ -83,19 +92,29 @@ function App() {
         {
           label: 'Tiempo estimado de recuperación',
           value: data.outputs.estimated_recovery_time_months,
+          isPayback: true,
         },
       ]
     : [];
 
-  const parsedUtil = Number(utilization);
+  const parsedUtil = parseLocaleNumber(utilization);
   const sliderUtil = Number.isFinite(parsedUtil)
     ? Math.max(0, Math.min(100, parsedUtil))
     : 0;
-  const parsedFacility = Number(facility);
+  const parsedFacility = parseLocaleNumber(facility);
   const facilityInvalid =
     !facility.trim() || !Number.isFinite(parsedFacility) || parsedFacility <= 0 || parsedFacility > MAX_FACILITY_MW;
   const utilizationInvalid =
     !utilization.trim() || !Number.isFinite(parsedUtil) || parsedUtil < 0 || parsedUtil > 100;
+  const hasStaleResults = !validation.valid && Boolean(data);
+  const isBaseCase =
+    Number(facility) === 20 && Number(utilization) === 55 && coolingType === 'air-cooled';
+  const isUtilPendingSync =
+    validation.valid &&
+    Boolean(data) &&
+    Math.abs(parsedUtil - (data?.inputs.current_utilization_pct ?? parsedUtil)) > 0.01;
+  const benchmarkCentralPct = data?.kpis.utilization_vs_benchmark_pct.benchmark_central ?? 72.5;
+  const isAboveBenchmark = !utilizationInvalid && sliderUtil >= benchmarkCentralPct;
 
   const isBusyVisible = isInitialLoading || showRefreshingIndicator;
   const latticeState: LatticeState = isBusyVisible
@@ -190,11 +209,14 @@ function App() {
                 type="button"
                 onClick={() => setActiveTab(tabKey)}
                 aria-current={activeTab === tabKey ? 'page' : undefined}
-                className="rounded-md px-3 py-1.5 font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2"
+                className={`rounded-md px-3 py-1.5 transition focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                  activeTab === tabKey ? 'border-b-2 font-semibold shadow-sm' : 'font-medium'
+                }`}
                 style={
                   activeTab === tabKey
                     ? {
                         backgroundColor: 'var(--surface-elevated)',
+                        borderBottomColor: 'var(--accent-neutral)',
                         color: 'var(--text-primary)',
                       }
                     : { color: 'var(--text-muted)' }
@@ -263,7 +285,7 @@ function App() {
       </header>
 
       {/* Main Layout Shell */}
-      <main className="responsive-content relative z-10 mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-12">
+      <main className="responsive-content relative z-10 mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 gap-5 px-4 py-4 sm:px-6 lg:grid-cols-12">
         {/* ==================================================================
             MARCUS_BOUNDARY: InputControlPanel (safe to extract/evolve)
             ================================================================== */}
@@ -349,7 +371,7 @@ function App() {
               )}
             </div>
 
-            {/* Input 2: Current Utilization % (slider + numeric input) */}
+            {/* Input 2: Current Utilization % (tactile slider with benchmark mark + numeric input) */}
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <label
@@ -358,21 +380,86 @@ function App() {
                 >
                   Utilización actual (%)
                 </label>
-                <span className="font-mono-num text-xs font-semibold text-[var(--text-primary)]">
-                  {formatNumber(sliderUtil, 1)}%
-                </span>
+                {utilizationInvalid ? (
+                  <span
+                    data-testid="utilization-invalid-badge"
+                    className="text-xs font-semibold"
+                    style={{ color: 'var(--accent-loss)' }}
+                  >
+                    Fuera de rango
+                  </span>
+                ) : (
+                  <span
+                    className="font-mono-num text-xs font-semibold"
+                    style={{
+                      color: isAboveBenchmark
+                        ? 'var(--accent-recovery)'
+                        : 'var(--text-primary)',
+                    }}
+                  >
+                    {formatNumber(sliderUtil, 1)} %
+                  </span>
+                )}
               </div>
               <div className="flex min-w-0 items-center gap-3">
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  step="1"
-                  aria-label="Ajustar utilización actual en porcentaje"
-                  value={sliderUtil}
-                  onChange={(e) => setUtilization(e.target.value)}
-                  className="min-w-0 w-full cursor-pointer accent-[var(--accent-recovery-strong)]"
-                />
+                <div className="relative min-w-0 flex-1 pb-4 pt-1">
+                  {/* Dynamic fill track changing from coral/amber (< benchmark) to emerald (>= benchmark) */}
+                  <div
+                    className="pointer-events-none absolute inset-x-0 top-[11px] h-1.5 overflow-hidden rounded-full"
+                    style={{ backgroundColor: 'var(--surface-subtle)' }}
+                    aria-hidden="true"
+                  >
+                    <div
+                      className="h-full rounded-full transition-[width,background-color] duration-100 ease-out"
+                      style={{
+                        width: `${sliderUtil}%`,
+                        backgroundColor: utilizationInvalid
+                          ? 'var(--accent-loss)'
+                          : isAboveBenchmark
+                            ? 'var(--accent-recovery-strong)'
+                            : 'var(--accent-loss-strong)',
+                      }}
+                    />
+                  </div>
+                  {/* Physical benchmark tick marker */}
+                  <div
+                    className="pointer-events-none absolute top-[7px] h-3.5 w-[2px] -translate-x-1/2 rounded-full"
+                    style={{
+                      left: `${benchmarkCentralPct}%`,
+                      backgroundColor: 'var(--accent-recovery)',
+                    }}
+                    aria-hidden="true"
+                  />
+                  <span
+                    className="pointer-events-none absolute bottom-0 -translate-x-1/2 whitespace-nowrap font-mono-num text-[9.5px] font-medium text-[var(--text-muted)]"
+                    style={{ left: `${benchmarkCentralPct}%` }}
+                    aria-hidden="true"
+                  >
+                    Bench {formatNumber(benchmarkCentralPct, 1)} %
+                  </span>
+                  <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    step="0.5"
+                    aria-label="Ajustar utilización actual en porcentaje"
+                    aria-invalid={utilizationInvalid}
+                    value={sliderUtil}
+                    onChange={(e) => setUtilization(e.target.value)}
+                    onPointerUp={commitNow}
+                    onTouchEnd={commitNow}
+                    onKeyUp={commitNow}
+                    onBlur={commitNow}
+                    className={`relative z-10 min-w-0 w-full cursor-pointer ${
+                      utilizationInvalid ? 'opacity-60' : ''
+                    }`}
+                    style={{
+                      accentColor: isAboveBenchmark
+                        ? 'var(--accent-recovery-strong)'
+                        : 'var(--accent-loss-strong)',
+                    }}
+                  />
+                </div>
                 <input
                   id="utilization"
                   type="number"
@@ -382,17 +469,26 @@ function App() {
                   required
                   value={utilization}
                   onChange={(e) => setUtilization(e.target.value)}
+                  onBlur={commitNow}
                   aria-describedby="util-help"
                   aria-invalid={utilizationInvalid}
                   className="ns-input w-20 shrink-0 px-2.5 py-1.5 text-center text-xs font-semibold tabular-nums"
                 />
               </div>
-              <p id="util-help" className="mt-1.5 text-[11px] text-[var(--text-muted)]">
-                {data
-                  ? `Brecha vs. benchmark: ${
-                      data.kpis.utilization_vs_benchmark_pct.gap_pct > 0 ? '+' : ''
-                    }${formatNumber(data.kpis.utilization_vs_benchmark_pct.gap_pct, 1)} p.p.`
-                  : 'Obligatorio: entre 0 y 100 %, inclusive.'}
+              <p
+                id="util-help"
+                className="mt-1.5 text-[11px] text-[var(--text-muted)]"
+                style={utilizationInvalid ? { color: 'var(--accent-loss)' } : undefined}
+              >
+                {utilizationInvalid
+                  ? 'Ingresá un valor entre 0 y 100 %.'
+                  : isUtilPendingSync && showRefreshingIndicator
+                    ? 'Actualizando brecha…'
+                    : validation.valid && data && !isUtilPendingSync
+                      ? `Brecha vs. benchmark: ${
+                          data.kpis.utilization_vs_benchmark_pct.gap_pct > 0 ? '+' : ''
+                        }${formatNumber(data.kpis.utilization_vs_benchmark_pct.gap_pct, 1)} p.p.`
+                      : 'Obligatorio: entre 0 y 100 %, inclusive.'}
               </p>
             </div>
 
@@ -426,14 +522,68 @@ function App() {
               </fieldset>
             </div>
 
-            <button
-              type="submit"
-              disabled={isInitialLoading || !validation.valid}
-              className="ns-btn-primary flex w-full items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-55"
-            >
-              <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-              {isBusyVisible ? 'Calculando escenarios…' : 'Calcular escenarios'}
-            </button>
+            <div className="space-y-2.5 pt-1">
+              <div
+                data-testid="live-calc-status"
+                className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs font-medium"
+                style={{
+                  borderColor: 'var(--accent-recovery-border)',
+                  backgroundColor: 'var(--accent-recovery-soft)',
+                  color: 'var(--badge-recovery-text)',
+                }}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{
+                      backgroundColor:
+                        result?.mode === 'mock_fallback' || isColdStart
+                          ? 'var(--accent-warning)'
+                          : isLivePreview
+                            ? 'var(--accent-neutral)'
+                            : isBusyVisible
+                              ? 'var(--accent-warning)'
+                              : 'var(--accent-recovery-strong)',
+                    }}
+                    aria-hidden="true"
+                  />
+                  {isColdStart
+                    ? 'Conectando con el servidor…'
+                    : result?.mode === 'mock_fallback'
+                      ? 'Modo contingencia offline'
+                      : isLivePreview
+                        ? 'Vista en vivo · 60 fps'
+                        : isBusyVisible
+                          ? 'Actualizando…'
+                          : result?.mode === 'live'
+                            ? 'Sincronizado'
+                            : 'Cálculo en tiempo real'}
+                </span>
+                {result?.mode === 'live' &&
+                  result.latencyMs !== undefined &&
+                  !isColdStart &&
+                  !isBusyVisible &&
+                  !isLivePreview && (
+                    <span className="font-mono-num text-[11px] opacity-90">
+                      {result.latencyMs} ms
+                    </span>
+                  )}
+              </div>
+
+              <button
+                type="button"
+                onClick={resetToBaseCase}
+                disabled={isBaseCase}
+                className="w-full rounded-lg border px-3 py-1.5 text-xs font-medium transition hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--surface-subtle)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                Restablecer caso base (20 MW · 55 %)
+              </button>
+            </div>
 
             <div className="flex justify-center">
               <LatticeLoader state={latticeState} label={latticeLabel} />
@@ -472,6 +622,20 @@ function App() {
                     )}
                   </>
                 )}
+                {validation.valid && (
+                  <button
+                    type="button"
+                    onClick={submitNow}
+                    className="mt-2 inline-flex items-center rounded-md border px-2.5 py-1 text-[11px] font-semibold transition hover:opacity-90"
+                    style={{
+                      borderColor: 'var(--accent-loss-border)',
+                      backgroundColor: 'var(--surface-primary)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    Reintentar
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -481,10 +645,33 @@ function App() {
             MAXI_BOUNDARY: Results Engine & Visualization Modules
             ================================================================== */}
         <section
-          className="min-w-0 space-y-6 lg:col-span-9"
+          className="min-w-0 space-y-4 lg:col-span-9"
           aria-label="Resultados de estimación"
           aria-busy={isBusyVisible}
         >
+          {/* Sticky opaque banner when current inputs are invalid and previous valid results stay visible (VF-001) */}
+          {hasStaleResults && data && (
+            <div
+              role="status"
+              aria-live="polite"
+              data-testid="stale-results-banner"
+              className="sticky top-[68px] z-20 flex items-start gap-3 rounded-xl border-2 p-3.5 text-xs"
+              style={{
+                borderColor: 'var(--accent-loss)',
+                backgroundColor: 'var(--surface-primary)',
+                color: 'var(--text-primary)',
+                boxShadow: 'var(--shadow-elevated)',
+              }}
+            >
+              <AlertTriangle
+                className="mt-0.5 h-4 w-4 shrink-0"
+                style={{ color: 'var(--accent-loss)' }}
+                aria-hidden="true"
+              />
+              <p className="font-semibold">{formatStaleScenarioBanner(data.inputs)}</p>
+            </div>
+          )}
+
           {/* Explicit non-silent notice when API is unreachable */}
           {result?.mode === 'mock_fallback' && (
             <div
@@ -574,20 +761,27 @@ function App() {
 
           {/* Tab 1: Executive Analysis (Questions 01, 02, 03) */}
           {data && activeTab === 'analysis' && (
-            <>
-              <ExecutiveHeroCard data={data} assumptions={assumptions} delta={delta} />
-              <RecoveryInsightsCard data={data} />
-              <SensitivityTornado
-                items={data.sensitivity}
-                assumptionsUsedCount={data.assumptions_used.length}
-                onInspectAssumptions={() => setActiveTab('assumptions')}
-              />
-            </>
+            <ErrorBoundary onReset={resetToBaseCase} sectionLabel="Análisis">
+              <div
+                className={`space-y-4 transition-opacity ${hasStaleResults ? 'opacity-60' : ''}`}
+              >
+                <ExecutiveHeroCard data={data} assumptions={assumptions} delta={delta} />
+                <RecoveryInsightsCard data={data} scaleCeilingUsd={scaleCeilingUsd} />
+                <SensitivityTornado
+                  items={data.sensitivity}
+                  assumptionsUsedCount={data.assumptions_used.length}
+                  onInspectAssumptions={() => setActiveTab('assumptions')}
+                />
+              </div>
+            </ErrorBoundary>
           )}
 
           {/* Tab 2: Deterministic Scenarios Table + Grouped Comparison Chart (no hero duplication) */}
           {data && activeTab === 'scenarios' && (
-            <GlowBentoGroup className="space-y-6">
+            <ErrorBoundary onReset={resetToBaseCase} sectionLabel="Escenarios">
+              <GlowBentoGroup
+                className={`space-y-6 transition-opacity ${hasStaleResults ? 'opacity-60' : ''}`}
+              >
               <GlowCard accent="neutral" className="p-5">
                 <h2 className="text-base font-semibold text-[var(--text-primary)]">
                   Resultados deterministas por escenario
@@ -650,7 +844,13 @@ function App() {
                                   : 'text-[var(--text-secondary)]'
                               }`}
                             >
-                              {formatValueWithUnit(row.value[tier], row.value.unit)}
+                              {row.isPayback
+                                ? formatPaybackCell(
+                                    row.value[tier],
+                                    data.outputs.recoverable_value_usd[tier],
+                                    row.value.unit
+                                  )
+                                : formatValueWithUnit(row.value[tier], row.value.unit)}
                             </td>
                           ))}
                         </tr>
@@ -660,19 +860,27 @@ function App() {
                 </div>
               </GlowCard>
 
-              <ScenarioComparisonChart data={data} />
-            </GlowBentoGroup>
+              <ScenarioComparisonChart
+                data={data}
+                scaleCeilingUsd={scaleCeilingUsd}
+                className="mx-auto w-full max-w-3xl"
+              />
+              </GlowBentoGroup>
+            </ErrorBoundary>
           )}
 
           {/* Tab 3: Auditable Assumptions (always mounted when tab selected) */}
           {activeTab === 'assumptions' && (
-            <AssumptionsAuditView
-              assumptions={assumptions}
-              assumptionsLoading={assumptionsLoading}
-              assumptionsUsed={data?.assumptions_used ?? []}
-              activeDatasetVersion={data?.dataset_version}
-              onRefresh={() => void refreshAssumptions()}
-            />
+            <ErrorBoundary onReset={resetToBaseCase} sectionLabel="Supuestos Auditables">
+              <AssumptionsAuditView
+                assumptions={assumptions}
+                assumptionsLoading={assumptionsLoading}
+                assumptionsUsed={data?.assumptions_used ?? []}
+                activeDatasetVersion={data?.dataset_version}
+                revalidateFeedback={revalidateFeedback}
+                onRefresh={() => void refreshAssumptions()}
+              />
+            </ErrorBoundary>
           )}
         </section>
       </main>
@@ -688,12 +896,12 @@ function App() {
             {data?.model_version || health?.model_version || '0.1.0'}
           </span>
           <span>
-            Datos{' '}
-            {(data?.dataset_status || health?.dataset_status) === 'audited'
-              ? 'auditados'
-              : 'preliminares'}{' '}
-            ({data?.dataset_version || health?.dataset_version || '0.1.0-seed'}) · Estimación
-            determinista
+            Datos:{' '}
+            {formatDatasetStatus(
+              data?.dataset_status || health?.dataset_status || 'preliminary_seed'
+            )}{' '}
+            v{data?.dataset_version || health?.dataset_version || '0.1.0-seed'} · Estimación
+            determinística
           </span>
         </div>
       </footer>
