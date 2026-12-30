@@ -2,7 +2,7 @@
 
 **Versión de dataset:** `1.0.0`  
 **Estado:** `audited` (aceptado en `S2-01`, integrado en `dev` mediante el PR #11)  
-**Última actualización:** 2026-12-17  
+**Última actualización:** 2026-12-30  
 **Fuente de verdad ejecutable:** [`data/benchmarks.json`](../data/benchmarks.json)  
 **Detalle de fuentes y verificación:** [`data/FUENTES_Y_VALORES_CANDIDATOS.md`](../data/FUENTES_Y_VALORES_CANDIDATOS.md)
 
@@ -86,7 +86,7 @@
 ### `ASM-010` — `recovery_implementation_cost_per_mw`
 
 - **Fuente:** Bajo: LBNL / DOE, 'Wireless Sensor Network and Control for Datacenter Cooling Best Practices' (OSTI 982930): paquete completo (sensores, controles, VFD, contencion de pasillo caliente, blanking) = USD 134.057 para 143 kW de TI. Central: LBNL, 'Data Center Energy Efficiency Assessment - Agency X' (2015), Tabla 1: programa de gestion de aire + reconstruccion de CRAH = USD 761.000 para 616 kW de TI. Alto: mismo informe LBNL, total de medidas = USD 1.046.000 para 616 kW de TI. Ajustado a dolares de 2025 con el CPI-U de BLS (promedios anuales: 2009 = 214,537; 2015 = 237,017; 2025 = 321,943, promedio de los 11 meses publicados; serie CUUR0000SA0). Verificado (16/12): OSTI 982930, costo en el Abstract (PDF p. 5) y p. impresa 16; carga de TI de 143 kW en p. impresa 6 ('baseline IT load was 143 kW measured at the center's UPS'). LBNL Agency X, costos en Table 1 (PDF p. 6) y Table 9 (p. impresa 18-19); carga de TI de 616 kW (44 % de 1.386 kW) en Table 3 (p. impresa 8).
-- **Justificación:** DEC-05 y DEC-08: costo instalado de medidas reales de recuperacion dividido por la carga de TI del data center evaluado, llevado a dolares de 2025 con el CPI-U. Bajo = 134.057 / 0,143 MW x 1,50 (2009); central = 761.000 / 0,616 MW x 1,36 (2015); alto = 1.046.000 / 0,616 MW x 1,36 (2015). Con estos valores el tiempo de recuperacion queda en ~6 / 14 / 41 meses, dentro del rango de 1 a 3,3 anos de los casos DOE/LBNL.
+- **Justificación:** DEC-05 y DEC-08: costo instalado de medidas reales de recuperacion dividido por la carga de TI del data center evaluado, llevado a dolares de 2025 con el CPI-U. Bajo = 134.057 / 0,143 MW x 1,50 (2009); central = 761.000 / 0,616 MW x 1,36 (2015); alto = 1.046.000 / 0,616 MW x 1,36 (2015). Con estos valores el tiempo de recuperacion queda en ~6 / 14 / 41 meses, sin equivalencia directa con los períodos de recuperación empíricos de 3,0–3,3 años de las fuentes DOE/LBNL (ver R07).
 - **Limitaciones:** Data centers chicos (143 y 616 kW de TI): por economia de escala puede sobrestimar en facilities grandes. El CPI-U mide inflacion general; la construccion de data centers se encarecio mas rapido (JLL: +7 % anual 2020-2025), asi que el ajuste puede quedarse corto. Instalaciones legacy de gobierno y laboratorio. El promedio anual 2025 del CPI-U se calcula con 11 meses porque el BLS no publico octubre 2025 (cierre del gobierno de EE. UU.).
 
 ---
@@ -111,12 +111,12 @@
 Estos puntos no impiden usar el dataset, pero conviene tenerlos presentes al interpretar los resultados. Están en seguimiento en `S4-01` (validación del modelo).
 
 1. **Utilización de referencia: picos vs. promedio (`ASM-004` a `ASM-006`).** Flex (ISCA 2021, p. 4) informa picos de 65–80 % sobre la potencia no reservada, mientras que el input del usuario es un promedio. Según la misma fuente, de noche y los fines de semana la utilización es 15–19 % menor que el pico, así que el modelo puede sobrestimar la capacidad varada.
-2. **Posible doble conteo de energía (`ASM-008`), no resuelto.** El alquiler de mercado (DEC-01) ya incluye la energía del operador, y el motor suma aparte un costo de energía en reposo (`ASM-007` × PUE × `DEFAULT_IDLE_POWER_RATIO`). En el caso base (20 MW, 55 %, aire), el 81,93 % del costo por MW varado proviene de `ASM-008` y el 18,07 % de esa energía en reposo. Por lo tanto, si hubiera doble conteo, la pérdida estaría sobrestimada como máximo en alrededor de un 18 %. Esta cifra acota el efecto, pero no resuelve si el doble conteo existe: la decisión sigue abierta en el riesgo R07.
+2. **Posible doble conteo de energía (`ASM-008`), riesgo aceptado con mitigación documental.** El alquiler de mercado (DEC-01) puede incluir parte de la energía del operador, y el motor suma aparte un costo de energía en reposo (`ASM-007` × PUE × `DEFAULT_IDLE_POWER_RATIO`). En el caso base (20 MW, 55 %, aire), el 81,93 % del costo por MW varado proviene de `ASM-008` y el 18,07 % de esa energía en reposo. Por lo tanto, si hubiera doble conteo, el componente potencialmente duplicado representaría hasta el 18,07 % de la pérdida estimada en este caso base, bajo la hipótesis de solapamiento total. No constituye un límite universal ni demuestra que exista doble conteo.
 3. **Valores leídos de gráficos.** Algunos PUE de LBNL (`ASM-002` bajo y alto, `ASM-003` bajo) se midieron sobre la Figura 4.4, con un margen de ±0,01.
 4. **Costos de implementación de data centers chicos (`ASM-010`).** Los casos de DOE/LBNL son de 143 y 616 kW de TI; en instalaciones grandes el costo por MW probablemente sea menor.
 5. **Cobertura geográfica.** La mayoría de las fuentes son de EE. UU. o globales. La extensión a otros países (Brasil) está en exploración en `S1-03`, sin modificar este dataset.
 6. **El payback es constante para cada tipo de cooling, bajo condiciones definidas.** El tiempo de recuperación se calcula como costo de implementación (`ASM-010`) × 12 ÷ (costo anual por MW varado × fracción recuperable `ASM-009`). Como el costo y el valor recuperable se calculan los dos por MW varado, la cantidad de MW se cancela. En consecuencia:
-   - **Cuándo es constante:** siempre que la capacidad varada y el valor recuperable sean mayores que cero, el payback no depende de la capacidad (MW) ni de la utilización actual. Solo depende del tipo de cooling (a través del PUE) y de los valores de `ASM-007`, `ASM-008`, `ASM-009` y `ASM-010`. Con el dataset `v1.0.0`, el central es 14,01 meses con aire (1,17 años) y 14,70 con refrigeración líquida (1,23 años), dentro del rango de 1 a 3,3 años de los casos DOE/LBNL de `ASM-010`.
+   - **Cuándo es constante:** siempre que la capacidad varada y el valor recuperable sean mayores que cero, el payback no depende de la capacidad (MW) ni de la utilización actual. Solo depende del tipo de cooling (a través del PUE) y de los valores de `ASM-007`, `ASM-008`, `ASM-009` y `ASM-010`. Con el dataset `v1.0.0`, el central es 14,01 meses con aire (1,17 años) y 14,70 con refrigeración líquida (1,23 años), por debajo de los períodos de recuperación empíricos de 3,0–3,3 años de las fuentes de `ASM-010`, con bases de cálculo distintas.
    - **Excepción:** cuando la utilización es 100 % (o la capacidad varada es cero), no hay nada que recuperar y el motor informa el payback como 0 meses. Ese 0 significa "no aplica", no una recuperación instantánea.
    - **Cómo varía:** sube si aumenta el costo de implementación (`ASM-010`) y baja si aumentan la fracción recuperable (`ASM-009`), el precio de la electricidad (`ASM-007`) o el costo por MW (`ASM-008`). Estas condiciones están verificadas con pruebas en el PR #13.
    - **Cómo presentarlo:** como una referencia del dataset, no como un resultado propio de cada instalación (riesgo R01).
@@ -139,7 +139,17 @@ La reducción del 15–19 % que informa Flex aplica solo de noche y los fines de
 
 **Efecto del posible doble conteo (`ASM-008`).** Hasta alrededor de un 18 % del costo por MW varado (ver limitación 2).
 
-**Lectura conjunta.** Ambos efectos apuntan en la misma dirección: el modelo tiende a sobrestimar la pérdida, por lo que sus resultados deben leerse como conservadores (altos). `ASM-004` es el más influyente. Para el MVP no se modifica el modelo; cualquier ajuste se decidirá en el equipo dentro del seguimiento de R07 (`S4-01`), y el posible doble conteo se mantiene como cuestión abierta.
+**Lectura conjunta.** Ambos efectos apuntan en la misma dirección: el modelo tiende a sobrestimar la pérdida, por lo que sus resultados deben leerse como conservadores (altos). `ASM-004` es el más influyente. Para el MVP no se modifica el modelo ni el dataset.
+
+### Aceptación metodológica de R07 — 30/12/2026
+
+Camila propuso y Emmanuel dio conformidad escrita en #data-analyst a aceptar R07 con mitigación documental.
+
+- **ASM-007 / ASM-008:** el 18,07 % corresponde al componente energético del caso base aire (20 MW, 55 %, PUE 1,54), calculado con el factor de reposo 0,35; el 81,93 % corresponde a infraestructura. El posible solapamiento no se considera eliminado.
+- **ASM-004:** los ajustes relativos de −5 % y −10 % de la referencia reducen la pérdida central de USD 13,16 M a USD 11,08 M y USD 9,00 M, respectivamente. No son ajustes en puntos porcentuales.
+- **ASM-010:** el payback central aire de 1,17 años y los valores empíricos de 3,0–3,3 años no son directamente comparables: las fuentes consideran ahorro energético y el MVP incorpora también el valor de infraestructura.
+
+El rango bajo–alto representa escenarios deterministas, no una garantía de cobertura estadística. R07 se registra como riesgo aceptado con mitigación documental, sujeto a la integración de esta documentación y su registro en la Matriz de Riesgos. Se mantiene el dataset v1.0.0 audited y el motor sin cambios.
 
 ### Por qué el rango de la pérdida es amplio (DEC-06)
 
