@@ -15,6 +15,7 @@ import type { SensitivityItem } from '../types/api';
 export interface SensitivityTornadoProps {
   items: SensitivityItem[];
   assumptionsUsedCount: number;
+  isProvisional?: boolean;
   onInspectAssumptions?: () => void;
 }
 
@@ -26,6 +27,7 @@ export interface SensitivityTornadoProps {
 export const SensitivityTornado = memo(function SensitivityTornado({
   items,
   assumptionsUsedCount,
+  isProvisional = false,
   onInspectAssumptions,
 }: SensitivityTornadoProps) {
   const enriched = items
@@ -58,14 +60,30 @@ export const SensitivityTornado = memo(function SensitivityTornado({
 
   return (
     <section aria-labelledby="section-q3-title" className="space-y-3">
-      <div className="flex items-center gap-2">
-        <span className="font-mono-num text-xs font-semibold text-[var(--text-muted)]">03 ·</span>
-        <h2
-          id="section-q3-title"
-          className="text-base font-semibold tracking-tight text-[var(--text-primary)]"
-        >
-          ¿Qué variables tienen mayor impacto?
-        </h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="font-mono-num text-xs font-semibold text-[var(--text-muted)]">03 ·</span>
+          <h2
+            id="section-q3-title"
+            className="text-base font-semibold tracking-tight text-[var(--text-primary)]"
+          >
+            ¿Qué variables tienen mayor impacto?
+          </h2>
+        </div>
+        {isProvisional && (
+          <span
+            data-testid="tornado-provisional-notice"
+            aria-live="polite"
+            className="inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold"
+            style={{
+              borderColor: 'var(--accent-warning-border)',
+              backgroundColor: 'var(--accent-warning-soft)',
+              color: 'var(--accent-warning)',
+            }}
+          >
+            Sensibilidad del último cálculo confirmado · se actualiza al confirmar
+          </span>
+        )}
       </div>
 
       <GlowBentoGroup>
@@ -114,6 +132,7 @@ export const SensitivityTornado = memo(function SensitivityTornado({
           </p>
 
           {/* Divergent Tornado Bars (or compact zero-impact state when stranded capacity = 0 MW) */}
+          <div className={`transition-opacity ${isProvisional ? 'opacity-75' : ''}`}>
           {isZeroImpact ? (
             <div
               data-testid="tornado-zero-state"
@@ -249,6 +268,7 @@ export const SensitivityTornado = memo(function SensitivityTornado({
               </div>
             </WarmTooltipGroup>
           )}
+          </div>
 
           {/* Expandable technical audit details per driver */}
           <div

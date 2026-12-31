@@ -370,3 +370,147 @@ test('Demo Day chaos & resilience: ErrorBoundary, NaN/Infinity guards, extreme i
     await server.close();
   }
 });
+
+test('Audit A closures (2F): provisional badges, thermal plateau parity, 3-state slider, offline banner and catch reset', async () => {
+  const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent' });
+  try {
+    const { ExecutiveHeroCard } = await server.ssrLoadModule('/src/components/ExecutiveHeroCard.tsx');
+    const { RecoveryInsightsCard } = await server.ssrLoadModule('/src/components/RecoveryInsightsCard.tsx');
+    const { SensitivityTornado } = await server.ssrLoadModule('/src/components/SensitivityTornado.tsx');
+    const { interpolateEstimateFromAnchor } = await server.ssrLoadModule('/src/utils/livePreview.ts');
+    const formatters = await server.ssrLoadModule('/src/utils/formatters.ts');
+
+    // 1. Provisional badges visible ONLY when isProvisional === true
+    const heroProv = renderToStaticMarkup(
+      React.createElement(ExecutiveHeroCard, { data: estimateMock, isProvisional: true })
+    );
+    const heroConf = renderToStaticMarkup(
+      React.createElement(ExecutiveHeroCard, { data: estimateMock, isProvisional: false })
+    );
+    assert.match(heroProv, /Vista previa provisional/);
+    assert.doesNotMatch(heroConf, /Vista previa provisional/);
+
+    const recProv = renderToStaticMarkup(
+      React.createElement(RecoveryInsightsCard, { data: estimateMock, isProvisional: true })
+    );
+    const recConf = renderToStaticMarkup(
+      React.createElement(RecoveryInsightsCard, { data: estimateMock, isProvisional: false })
+    );
+    assert.match(recProv, /Vista previa provisional/);
+    assert.doesNotMatch(recConf, /Vista previa provisional/);
+
+    const tornadoProv = renderToStaticMarkup(
+      React.createElement(SensitivityTornado, {
+        items: estimateMock.sensitivity,
+        assumptionsUsedCount: 6,
+        isProvisional: true,
+      })
+    );
+    const tornadoConf = renderToStaticMarkup(
+      React.createElement(SensitivityTornado, {
+        items: estimateMock.sensitivity,
+        assumptionsUsedCount: 6,
+        isProvisional: false,
+      })
+    );
+    assert.match(tornadoProv, /Sensibilidad del último cálculo confirmado · se actualiza al confirmar/);
+    assert.match(tornadoProv, /opacity-75/);
+    assert.doesNotMatch(tornadoConf, /Sensibilidad del último cálculo confirmado/);
+
+    // 2. Thermal plateau parity across air (75, 85, 94.6, 98, 100), liquid (85), hybrid (85)
+    const makeAnchor0 = (cooling, pueLow, pueCentral, pueHigh) => {
+      const a0 = structuredClone(estimateMock);
+      a0.inputs = { facility_mw: 20, current_utilization_pct: 0, cooling_type: cooling };
+      const pctLow = 65 + (pueLow - 1) * 10;
+      const pctCentral = 72.5 + (pueCentral - 1) * 10;
+      const pctHigh = 80 + (pueHigh - 1) * 10;
+      a0.outputs.stranded_capacity_pct = { low: pctLow, central: pctCentral, high: pctHigh, unit: '%' };
+      a0.outputs.stranded_capacity_mw = {
+        low: Number((20 * pctLow / 100).toFixed(2)),
+        central: Number((20 * pctCentral / 100).toFixed(2)),
+        high: Number((20 * pctHigh / 100).toFixed(2)),
+        unit: 'MW',
+      };
+      return a0;
+    };
+
+    const airAnchor = makeAnchor0('air-cooled', 1.38, 1.54, 1.91);
+    for (const [u, expectedCentralPct] of [
+      [75, 5.4],
+      [85, 5.4],
+      [94.6, 5.4],
+      [98, 2.0],
+      [100, 0.0],
+    ]) {
+      const res = interpolateEstimateFromAnchor(airAnchor, u);
+      assert.ok(
+        Math.abs(res.outputs.stranded_capacity_pct.central - expectedCentralPct) <= 0.01,
+        `air @ ${u}%: got ${res.outputs.stranded_capacity_pct.central}, expected ${expectedCentralPct}`
+      );
+    }
+
+    const liquidAnchor = makeAnchor0('liquid-cooled', 1.1, 1.14, 1.18);
+    assert.ok(Math.abs(interpolateEstimateFromAnchor(liquidAnchor, 85).outputs.stranded_capacity_pct.central - 1.4) <= 0.01);
+
+    const hybridAnchor = makeAnchor0('hybrid', 1.18, 1.34, 1.54);
+    assert.ok(Math.abs(interpolateEstimateFromAnchor(hybridAnchor, 85).outputs.stranded_capacity_pct.central - 3.4) <= 0.01);
+
+    // 3. 3-state slider thermal phase helper
+    assert.equal(formatters.resolveSliderThermalPhase(55, 72.5, 4.58), 'gap');
+    assert.equal(formatters.resolveSliderThermalPhase(80, 72.5, 1.08), 'thermal_plateau');
+    assert.equal(formatters.resolveSliderThermalPhase(100, 72.5, 0), 'optimized');
+
+    // 4. Offline contingency mismatch banner
+    const offlineMsg = formatters.formatOfflineMismatchBanner({
+      facility_mw: 20,
+      current_utilization_pct: 55,
+      cooling_type: 'air-cooled',
+    });
+    assert.match(offlineMsg, /Modo contingencia offline/);
+    assert.match(offlineMsg, /20 MW · 55 % · Aire/);
+
+    // 5. useCalculator executeEstimate catch block always clears isLivePreview and exposes restoreLastConfirmed
+    const hookSrc = fs.readFileSync(path.join(__dirname, '../src/hooks/useCalculator.ts'), 'utf8');
+    const execStart = hookSrc.indexOf('const executeEstimate = useCallback(');
+    const execBody = hookSrc.slice(execStart);
+    const catchBlock = execBody.slice(execBody.indexOf('} catch (err) {'), execBody.indexOf('} finally {'));
+    assert.match(catchBlock, /setIsLivePreview\(false\)/);
+    assert.ok(catchBlock.indexOf('setIsLivePreview(false)') < catchBlock.indexOf('err.status === 429'));
+    assert.match(hookSrc, /restoreLastConfirmed/);
+
+    // 6. Decimal .5 slider regression: parseLocaleNumber & validateCalculatorInputs
+    const { parseLocaleNumber, validateCalculatorInputs } =
+      await server.ssrLoadModule('/src/hooks/useCalculator.ts');
+    for (const [raw, expected] of [
+      ['94.5', 94.5],
+      ['66.5', 66.5],
+      ['49.5', 49.5],
+      ['84.5', 84.5],
+      ['94,5', 94.5],
+      ['0.5', 0.5],
+      ['20.5', 20.5],
+      ['20,5', 20.5],
+      ['100', 100],
+      ['1000000', 1_000_000],
+      ['1.234,56', 1234.56],
+      ['1,234.56', 1234.56],
+      ['1e-6', 1e-6],
+    ]) {
+      assert.equal(parseLocaleNumber(raw), expected, `parseLocaleNumber(${raw}) failed`);
+    }
+    for (const dirty of ['', 'abc', 'NaN', '1..2', '1,,2']) {
+      assert.ok(Number.isNaN(parseLocaleNumber(dirty)), `Expected NaN for ${dirty}`);
+    }
+    for (const validUtil of ['94.5', '66.5', '49.5', '84.5', '94,5', '0.5', '100']) {
+      const check = validateCalculatorInputs('20.5', validUtil, 'air-cooled');
+      assert.equal(check.valid, true, `Expected valid utilization ${validUtil}`);
+      assert.equal(check.errorMessage, null);
+    }
+    for (const invalidUtil of ['100.5', '-0.5']) {
+      const check = validateCalculatorInputs('20', invalidUtil, 'air-cooled');
+      assert.equal(check.valid, false, `Expected invalid utilization ${invalidUtil}`);
+    }
+  } finally {
+    await server.close();
+  }
+});

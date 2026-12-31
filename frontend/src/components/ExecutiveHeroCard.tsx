@@ -15,6 +15,7 @@ export interface ExecutiveHeroCardProps {
   data: EstimateOutput;
   assumptions?: AssumptionsResponse | null;
   delta?: EstimateDelta | null;
+  isProvisional?: boolean;
 }
 
 /**
@@ -27,6 +28,7 @@ export const ExecutiveHeroCard = memo(function ExecutiveHeroCard({
   data,
   assumptions,
   delta,
+  isProvisional = false,
 }: ExecutiveHeroCardProps) {
   const { outputs, kpis, inputs } = data;
   const loss = outputs.annual_financial_loss_usd;
@@ -70,14 +72,30 @@ export const ExecutiveHeroCard = memo(function ExecutiveHeroCard({
 
   return (
     <section aria-labelledby="section-q1-title" className="space-y-2">
-      <div className="flex items-center gap-2">
-        <span className="font-mono-num text-xs font-semibold text-[var(--text-muted)]">01 ·</span>
-        <h2
-          id="section-q1-title"
-          className="text-base font-semibold tracking-tight text-[var(--text-primary)]"
-        >
-          ¿Cuánto estoy perdiendo?
-        </h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="font-mono-num text-xs font-semibold text-[var(--text-muted)]">01 ·</span>
+          <h2
+            id="section-q1-title"
+            className="text-base font-semibold tracking-tight text-[var(--text-primary)]"
+          >
+            ¿Cuánto estoy perdiendo?
+          </h2>
+        </div>
+        {isProvisional && (
+          <span
+            data-testid="provisional-badge"
+            aria-live="polite"
+            className="inline-flex items-center rounded-full border px-2 py-0.5 text-[10.5px] font-semibold"
+            style={{
+              borderColor: 'var(--accent-warning-border)',
+              backgroundColor: 'var(--accent-warning-soft)',
+              color: 'var(--accent-warning)',
+            }}
+          >
+            Vista previa provisional
+          </span>
+        )}
       </div>
 
       <GlowBentoGroup className="grid grid-cols-1 gap-3.5 xl:grid-cols-12">

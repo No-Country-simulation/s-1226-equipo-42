@@ -51,7 +51,32 @@ function anchorKey(facilityMw: number, coolingType: CoolingType): string {
 export function parseLocaleNumber(raw: string): number {
   const trimmed = raw.trim();
   if (!trimmed) return Number.NaN;
-  return Number(trimmed.replace(',', '.'));
+
+  const hasDot = trimmed.includes('.');
+  const hasComma = trimmed.includes(',');
+
+  // Only strip thousands separators when BOTH '.' and ',' are present (e.g. "1.234,56" or "1,234.56")
+  if (hasDot && hasComma) {
+    const lastDot = trimmed.lastIndexOf('.');
+    const lastComma = trimmed.lastIndexOf(',');
+    const normalized =
+      lastComma > lastDot
+        ? trimmed.replace(/\./g, '').replace(',', '.')
+        : trimmed.replace(/,/g, '');
+    return Number(normalized);
+  }
+
+  // A single comma is always a decimal separator ("94,5" -> 94.5)
+  if (hasComma) {
+    const commaCount = (trimmed.match(/,/g) || []).length;
+    if (commaCount === 1) {
+      return Number(trimmed.replace(',', '.'));
+    }
+    return Number.NaN;
+  }
+
+  // Standard dot decimals ("94.5", "0.5", "1e-6") and integers ("1000000")
+  return Number(trimmed);
 }
 
 export interface RevalidateFeedback {
@@ -145,6 +170,10 @@ export interface UseCalculatorState {
   isColdStart: boolean;
   /** True while displaying 60fps interpolated preview from the 0% backend anchor awaiting API seal. */
   isLivePreview: boolean;
+  /** True when a provisional 60fps preview failed backend confirmation (429/5xx/timeout). */
+  isUnconfirmedPreview: boolean;
+  /** True when a backend-confirmed result exists to roll back to if confirmation fails. */
+  hasLastConfirmed: boolean;
   /** Scale ceiling (anchor0 high annual loss) for the live equalizer comparison chart. */
   scaleCeilingUsd: number | undefined;
   /** Backwards-compatible alias for initial loading state. */
@@ -156,6 +185,7 @@ export interface UseCalculatorState {
   revalidateFeedback: RevalidateFeedback | null;
   submitNow: () => void;
   commitNow: () => void;
+  restoreLastConfirmed: () => void;
   resetToBaseCase: () => void;
   refreshAssumptions: () => Promise<void>;
 }
@@ -175,6 +205,8 @@ export function useCalculator(initial?: Partial<EstimateInput>): UseCalculatorSt
   const [showRefreshingIndicator, setShowRefreshingIndicator] = useState<boolean>(false);
   const [isColdStart, setIsColdStart] = useState<boolean>(false);
   const [isLivePreview, setIsLivePreview] = useState<boolean>(false);
+  const [isUnconfirmedPreview, setIsUnconfirmedPreview] = useState<boolean>(false);
+  const [hasLastConfirmed, setHasLastConfirmed] = useState<boolean>(false);
   const [scaleCeilingUsd, setScaleCeilingUsd] = useState<number | undefined>(undefined);
   const [error, setError] = useState<ApiError | Error | null>(null);
 
@@ -187,6 +219,9 @@ export function useCalculator(initial?: Partial<EstimateInput>): UseCalculatorSt
   const anchorAbortRef = useRef<AbortController | null>(null);
   const anchorCacheRef = useRef<Map<string, EstimateOutput>>(new Map());
   const latestResultRef = useRef<EstimateFetchResult | null>(null);
+  const lastConfirmedResultRef = useRef<EstimateFetchResult | null>(null);
+  const isShowingPreviewRef = useRef<boolean>(false);
+  const skipNextEffectRef = useRef<boolean>(false);
   const estimateSeqRef = useRef<number>(0);
   const anchorSeqRef = useRef<number>(0);
   const assumptionsSeqRef = useRef<number>(0);
@@ -415,13 +450,17 @@ export function useCalculator(initial?: Partial<EstimateInput>): UseCalculatorSt
           if (response.data.inputs.current_utilization_pct === 0) {
             storeAnchor(response.data);
           }
+          lastConfirmedResultRef.current = response;
+          setHasLastConfirmed(true);
         } else {
           setDelta(null);
         }
 
         hasResultRef.current = true;
         latestResultRef.current = response;
+        isShowingPreviewRef.current = false;
         setIsLivePreview(false);
+        setIsUnconfirmedPreview(false);
         setResult(response);
       } catch (err) {
         if (
@@ -432,6 +471,13 @@ export function useCalculator(initial?: Partial<EstimateInput>): UseCalculatorSt
           return;
         }
 
+        // Never leave the live preview pill stuck in "60 fps" after a failed confirmation
+        setIsLivePreview(false);
+        const wasProvisional = isShowingPreviewRef.current;
+        if (wasProvisional) {
+          setIsUnconfirmedPreview(true);
+        }
+
         // Non-destructive 429 handling: preserve live data & anchor0, pause prefetch during cooldown
         if (err instanceof ApiError && err.status === 429) {
           const cooldownSec = err.retryAfterSeconds ?? DEFAULT_429_COOLDOWN_SECONDS;
@@ -440,7 +486,9 @@ export function useCalculator(initial?: Partial<EstimateInput>): UseCalculatorSt
             new ApiError(
               429,
               err.code,
-              'Límite temporal de consultas alcanzado; reintentando en breve.',
+              wasProvisional
+                ? 'Límite temporal de consultas (429): las cifras visibles son provisionales y aún no están confirmadas por el backend.'
+                : 'Límite temporal de consultas alcanzado; reintentando en breve.',
               err.details,
               err.requestId,
               cooldownSec
@@ -459,15 +507,32 @@ export function useCalculator(initial?: Partial<EstimateInput>): UseCalculatorSt
           };
           hasResultRef.current = true;
           latestResultRef.current = fallbackResult;
+          isShowingPreviewRef.current = false;
           setDelta(null);
-          setIsLivePreview(false);
+          setIsUnconfirmedPreview(false);
           setResult(fallbackResult);
         }
 
         // Preserve existing `result` and `anchor0` on transient 5xx / timeout / network errors
-        setError(
-          err instanceof Error ? err : new Error('No se pudo obtener la estimación desde la API.')
-        );
+        if (wasProvisional) {
+          setError(
+            err instanceof ApiError
+              ? new ApiError(
+                  err.status,
+                  err.code,
+                  'No se pudo confirmar con el backend: las cifras visibles son provisionales.',
+                  err.details,
+                  err.requestId
+                )
+              : new Error(
+                  'No se pudo confirmar con el backend: las cifras visibles son provisionales.'
+                )
+          );
+        } else {
+          setError(
+            err instanceof Error ? err : new Error('No se pudo obtener la estimación desde la API.')
+          );
+        }
       } finally {
         if (!controller.signal.aborted && reqSeq === estimateSeqRef.current) {
           clearRefreshDelayTimer();
@@ -533,6 +598,11 @@ export function useCalculator(initial?: Partial<EstimateInput>): UseCalculatorSt
     clearThrottleTimer();
     clearConfirmTimer();
     clearTrailingTimer();
+
+    if (skipNextEffectRef.current) {
+      skipNextEffectRef.current = false;
+      return;
+    }
 
     if (
       !validation.valid ||
@@ -605,8 +675,10 @@ export function useCalculator(initial?: Partial<EstimateInput>): UseCalculatorSt
         latencyMs: latestResultRef.current?.latencyMs,
       };
       latestResultRef.current = previewResult;
+      isShowingPreviewRef.current = true;
       setError(null);
       setIsLivePreview(true);
+      setIsUnconfirmedPreview(false);
       setResult(previewResult);
 
       confirmTimerRef.current = setTimeout(() => {
@@ -705,7 +777,7 @@ export function useCalculator(initial?: Partial<EstimateInput>): UseCalculatorSt
 
   const commitNow = useCallback(() => {
     if (!validation.valid || !validation.parsedInput) return;
-    if (!isLivePreview && !confirmTimerRef.current) return;
+    if (!isLivePreview && !isUnconfirmedPreview && !confirmTimerRef.current) return;
     clearConfirmTimer();
     clearThrottleTimer();
     clearTrailingTimer();
@@ -715,14 +787,62 @@ export function useCalculator(initial?: Partial<EstimateInput>): UseCalculatorSt
     validation.valid,
     validation.parsedInput,
     isLivePreview,
+    isUnconfirmedPreview,
     clearConfirmTimer,
     clearThrottleTimer,
     clearTrailingTimer,
     enqueueEstimate,
   ]);
 
+  const restoreLastConfirmed = useCallback(() => {
+    const confirmed = lastConfirmedResultRef.current;
+    if (!confirmed) return;
+    clearConfirmTimer();
+    clearThrottleTimer();
+    clearTrailingTimer();
+    clearRefreshDelayTimer();
+    clearColdStartTimer();
+    if (abortRef.current) {
+      abortRef.current.abort();
+    }
+    estimateSeqRef.current += 1;
+    skipNextEffectRef.current = true;
+    isShowingPreviewRef.current = false;
+    latestResultRef.current = confirmed;
+    prevScaleKeyRef.current = anchorKey(
+      confirmed.data.inputs.facility_mw,
+      confirmed.data.inputs.cooling_type
+    );
+    prevCoolingRef.current = confirmed.data.inputs.cooling_type;
+    deltaTrackerRef.current = advanceDeltaTracker(
+      createInitialDeltaTrackerState(),
+      confirmed.data,
+      Date.now()
+    );
+    setDelta(null);
+    setError(null);
+    setInFlight(false);
+    setShowRefreshingIndicator(false);
+    setIsColdStart(false);
+    setIsLivePreview(false);
+    setIsUnconfirmedPreview(false);
+    setResult(confirmed);
+    setFacility(String(confirmed.data.inputs.facility_mw));
+    setUtilization(String(confirmed.data.inputs.current_utilization_pct));
+    setCoolingType(confirmed.data.inputs.cooling_type);
+  }, [
+    clearConfirmTimer,
+    clearThrottleTimer,
+    clearTrailingTimer,
+    clearRefreshDelayTimer,
+    clearColdStartTimer,
+  ]);
+
   const resetToBaseCase = useCallback(() => {
     immediateNextRef.current = true;
+    isShowingPreviewRef.current = false;
+    setIsLivePreview(false);
+    setIsUnconfirmedPreview(false);
     deltaTrackerRef.current = createInitialDeltaTrackerState();
     setDelta(null);
     setFacility(String(initial?.facility_mw ?? 20));
@@ -748,6 +868,8 @@ export function useCalculator(initial?: Partial<EstimateInput>): UseCalculatorSt
     showRefreshingIndicator,
     isColdStart,
     isLivePreview,
+    isUnconfirmedPreview,
+    hasLastConfirmed,
     scaleCeilingUsd,
     loading: isInitialLoading,
     error,
@@ -757,6 +879,7 @@ export function useCalculator(initial?: Partial<EstimateInput>): UseCalculatorSt
     revalidateFeedback,
     submitNow,
     commitNow,
+    restoreLastConfirmed,
     resetToBaseCase,
     refreshAssumptions,
   };

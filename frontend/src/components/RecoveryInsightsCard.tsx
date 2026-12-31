@@ -257,6 +257,7 @@ export function ScenarioComparisonChart({
 export interface RecoveryInsightsCardProps {
   data: EstimateOutput;
   scaleCeilingUsd?: number;
+  isProvisional?: boolean;
 }
 
 /**
@@ -267,6 +268,7 @@ export interface RecoveryInsightsCardProps {
 export const RecoveryInsightsCard = memo(function RecoveryInsightsCard({
   data,
   scaleCeilingUsd,
+  isProvisional = false,
 }: RecoveryInsightsCardProps) {
   const { outputs, kpis, inputs } = data;
   const loss = outputs.annual_financial_loss_usd;
@@ -290,14 +292,30 @@ export const RecoveryInsightsCard = memo(function RecoveryInsightsCard({
 
   return (
     <section aria-labelledby="section-q2-title" className="space-y-2">
-      <div className="flex items-center gap-2">
-        <span className="font-mono-num text-xs font-semibold text-[var(--text-muted)]">02 ·</span>
-        <h2
-          id="section-q2-title"
-          className="text-base font-semibold tracking-tight text-[var(--text-primary)]"
-        >
-          ¿Cuánto podría recuperar?
-        </h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="font-mono-num text-xs font-semibold text-[var(--text-muted)]">02 ·</span>
+          <h2
+            id="section-q2-title"
+            className="text-base font-semibold tracking-tight text-[var(--text-primary)]"
+          >
+            ¿Cuánto podría recuperar?
+          </h2>
+        </div>
+        {isProvisional && (
+          <span
+            data-testid="provisional-badge"
+            aria-live="polite"
+            className="inline-flex items-center rounded-full border px-2 py-0.5 text-[10.5px] font-semibold"
+            style={{
+              borderColor: 'var(--accent-warning-border)',
+              backgroundColor: 'var(--accent-warning-soft)',
+              color: 'var(--accent-warning)',
+            }}
+          >
+            Vista previa provisional
+          </span>
+        )}
       </div>
 
       <GlowBentoGroup className="space-y-4">

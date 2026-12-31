@@ -151,6 +151,33 @@ export function formatStaleScenarioBanner(inputs: EstimateInput): string {
   return `Entrada inválida — mostrando último escenario válido (${formatNumber(inputs.facility_mw)} MW · ${formatNumber(inputs.current_utilization_pct, 1)} % · ${COOLING_LABELS[inputs.cooling_type]}). Corregí los parámetros para recalcular.`;
 }
 
+export type SliderThermalPhase = 'gap' | 'thermal_plateau' | 'optimized';
+
+/**
+ * Three-state slider semantics aligned with the physical engine:
+ * - 'gap': utilization < benchmarkCentral (coral)
+ * - 'thermal_plateau': utilization >= benchmarkCentral with positive PUE thermal residual (amber)
+ * - 'optimized': stranded capacity == 0 MW (emerald)
+ */
+export function resolveSliderThermalPhase(
+  utilizationPct: number,
+  benchmarkCentralPct: number,
+  strandedMwCentral: number
+): SliderThermalPhase {
+  if (!Number.isFinite(strandedMwCentral) || strandedMwCentral <= 0) {
+    return 'optimized';
+  }
+  if (Number.isFinite(utilizationPct) && utilizationPct >= benchmarkCentralPct) {
+    return 'thermal_plateau';
+  }
+  return 'gap';
+}
+
+/** Explicit notice when offline contingency mock does not match current edited inputs. */
+export function formatOfflineMismatchBanner(mockInputs: EstimateInput): string {
+  return `Modo contingencia offline · Mostrando caso base de respaldo (${formatNumber(mockInputs.facility_mw)} MW · ${formatNumber(mockInputs.current_utilization_pct, 1)} % · ${COOLING_LABELS[mockInputs.cooling_type]}) hasta restablecer conexión.`;
+}
+
 export const CONFIDENCE_LABELS: Record<string, string> = {
   high: 'Alta',
   medium: 'Media',

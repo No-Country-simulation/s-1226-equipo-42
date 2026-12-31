@@ -29,9 +29,11 @@ import {
   COOLING_LABELS,
   formatDatasetStatus,
   formatNumber,
+  formatOfflineMismatchBanner,
   formatPaybackCell,
   formatStaleScenarioBanner,
   formatValueWithUnit,
+  resolveSliderThermalPhase,
 } from './utils/formatters';
 
 type ActiveTab = 'analysis' | 'scenarios' | 'assumptions';
@@ -57,6 +59,8 @@ function App() {
     showRefreshingIndicator,
     isColdStart,
     isLivePreview,
+    isUnconfirmedPreview,
+    hasLastConfirmed,
     scaleCeilingUsd,
     error,
     health,
@@ -65,6 +69,7 @@ function App() {
     revalidateFeedback,
     submitNow,
     commitNow,
+    restoreLastConfirmed,
     resetToBaseCase,
     refreshAssumptions,
   } = useCalculator({
@@ -113,8 +118,26 @@ function App() {
     validation.valid &&
     Boolean(data) &&
     Math.abs(parsedUtil - (data?.inputs.current_utilization_pct ?? parsedUtil)) > 0.01;
+  const isProvisional = isLivePreview || isUnconfirmedPreview;
   const benchmarkCentralPct = data?.kpis.utilization_vs_benchmark_pct.benchmark_central ?? 72.5;
-  const isAboveBenchmark = !utilizationInvalid && sliderUtil >= benchmarkCentralPct;
+  const sliderPhase = resolveSliderThermalPhase(
+    sliderUtil,
+    benchmarkCentralPct,
+    data?.outputs.stranded_capacity_mw.central ?? 1
+  );
+  const sliderFillColor = utilizationInvalid
+    ? 'var(--accent-loss)'
+    : sliderPhase === 'optimized'
+      ? 'var(--accent-recovery-strong)'
+      : sliderPhase === 'thermal_plateau'
+        ? 'var(--accent-warning)'
+        : 'var(--accent-loss-strong)';
+  const isOfflineMismatch =
+    result?.mode === 'mock_fallback' &&
+    Boolean(data) &&
+    (parsedFacility !== data?.inputs.facility_mw ||
+      parsedUtil !== data?.inputs.current_utilization_pct ||
+      coolingType !== data?.inputs.cooling_type);
 
   const isBusyVisible = isInitialLoading || showRefreshingIndicator;
   const latticeState: LatticeState = isBusyVisible
@@ -390,11 +413,16 @@ function App() {
                   </span>
                 ) : (
                   <span
+                    data-testid="slider-phase-value"
+                    data-phase={sliderPhase}
                     className="font-mono-num text-xs font-semibold"
                     style={{
-                      color: isAboveBenchmark
-                        ? 'var(--accent-recovery)'
-                        : 'var(--text-primary)',
+                      color:
+                        sliderPhase === 'optimized'
+                          ? 'var(--accent-recovery)'
+                          : sliderPhase === 'thermal_plateau'
+                            ? 'var(--accent-warning)'
+                            : 'var(--text-primary)',
                     }}
                   >
                     {formatNumber(sliderUtil, 1)} %
@@ -403,7 +431,7 @@ function App() {
               </div>
               <div className="flex min-w-0 items-center gap-3">
                 <div className="relative min-w-0 flex-1 pb-4 pt-1">
-                  {/* Dynamic fill track changing from coral/amber (< benchmark) to emerald (>= benchmark) */}
+                  {/* 3-state track fill: coral (< benchmark), amber (PUE thermal plateau), emerald (0 MW) */}
                   <div
                     className="pointer-events-none absolute inset-x-0 top-[11px] h-1.5 overflow-hidden rounded-full"
                     style={{ backgroundColor: 'var(--surface-subtle)' }}
@@ -413,11 +441,7 @@ function App() {
                       className="h-full rounded-full transition-[width,background-color] duration-100 ease-out"
                       style={{
                         width: `${sliderUtil}%`,
-                        backgroundColor: utilizationInvalid
-                          ? 'var(--accent-loss)'
-                          : isAboveBenchmark
-                            ? 'var(--accent-recovery-strong)'
-                            : 'var(--accent-loss-strong)',
+                        backgroundColor: sliderFillColor,
                       }}
                     />
                   </div>
@@ -454,9 +478,7 @@ function App() {
                       utilizationInvalid ? 'opacity-60' : ''
                     }`}
                     style={{
-                      accentColor: isAboveBenchmark
-                        ? 'var(--accent-recovery-strong)'
-                        : 'var(--accent-loss-strong)',
+                      accentColor: sliderFillColor,
                     }}
                   />
                 </div>
@@ -478,16 +500,25 @@ function App() {
               <p
                 id="util-help"
                 className="mt-1.5 text-[11px] text-[var(--text-muted)]"
-                style={utilizationInvalid ? { color: 'var(--accent-loss)' } : undefined}
+                style={
+                  utilizationInvalid
+                    ? { color: 'var(--accent-loss)' }
+                    : sliderPhase === 'thermal_plateau' && validation.valid && data
+                      ? { color: 'var(--accent-warning)' }
+                      : undefined
+                }
               >
                 {utilizationInvalid
                   ? 'Ingresá un valor entre 0 y 100 %.'
                   : isUtilPendingSync && showRefreshingIndicator
                     ? 'Actualizando brecha…'
-                    : validation.valid && data && !isUtilPendingSync
-                      ? `Brecha vs. benchmark: ${
-                          data.kpis.utilization_vs_benchmark_pct.gap_pct > 0 ? '+' : ''
-                        }${formatNumber(data.kpis.utilization_vs_benchmark_pct.gap_pct, 1)} p.p.`
+                    : validation.valid && data
+                      ? sliderPhase === 'thermal_plateau'
+                        ? 'Meta de uso alcanzada · remanente térmico PUE'
+                        : (() => {
+                            const liveGap = sliderUtil - benchmarkCentralPct;
+                            return `Brecha vs. benchmark: ${liveGap > 0 ? '+' : ''}${formatNumber(liveGap, 1)} p.p.`;
+                          })()
                       : 'Obligatorio: entre 0 y 100 %, inclusive.'}
               </p>
             </div>
@@ -526,24 +557,30 @@ function App() {
               <div
                 data-testid="live-calc-status"
                 className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs font-medium"
-                style={{
-                  borderColor: 'var(--accent-recovery-border)',
-                  backgroundColor: 'var(--accent-recovery-soft)',
-                  color: 'var(--badge-recovery-text)',
-                }}
+                style={
+                  isProvisional || result?.mode === 'mock_fallback' || isColdStart
+                    ? {
+                        borderColor: 'var(--accent-warning-border)',
+                        backgroundColor: 'var(--accent-warning-soft)',
+                        color: 'var(--accent-warning)',
+                      }
+                    : {
+                        borderColor: 'var(--accent-recovery-border)',
+                        backgroundColor: 'var(--accent-recovery-soft)',
+                        color: 'var(--badge-recovery-text)',
+                      }
+                }
               >
                 <span className="inline-flex items-center gap-2">
                   <span
                     className="h-2 w-2 shrink-0 rounded-full"
                     style={{
                       backgroundColor:
-                        result?.mode === 'mock_fallback' || isColdStart
+                        result?.mode === 'mock_fallback' || isColdStart || isProvisional
                           ? 'var(--accent-warning)'
-                          : isLivePreview
-                            ? 'var(--accent-neutral)'
-                            : isBusyVisible
-                              ? 'var(--accent-warning)'
-                              : 'var(--accent-recovery-strong)',
+                          : isBusyVisible
+                            ? 'var(--accent-warning)'
+                            : 'var(--accent-recovery-strong)',
                     }}
                     aria-hidden="true"
                   />
@@ -551,19 +588,21 @@ function App() {
                     ? 'Conectando con el servidor…'
                     : result?.mode === 'mock_fallback'
                       ? 'Modo contingencia offline'
-                      : isLivePreview
-                        ? 'Vista en vivo · 60 fps'
-                        : isBusyVisible
-                          ? 'Actualizando…'
-                          : result?.mode === 'live'
-                            ? 'Sincronizado'
-                            : 'Cálculo en tiempo real'}
+                      : isUnconfirmedPreview
+                        ? 'Provisional · pendiente de confirmación API'
+                        : isLivePreview
+                          ? 'Vista previa provisional (60 fps)'
+                          : isBusyVisible
+                            ? 'Actualizando…'
+                            : result?.mode === 'live'
+                              ? 'Confirmado por backend'
+                              : 'Cálculo en tiempo real'}
                 </span>
                 {result?.mode === 'live' &&
                   result.latencyMs !== undefined &&
                   !isColdStart &&
                   !isBusyVisible &&
-                  !isLivePreview && (
+                  !isProvisional && (
                     <span className="font-mono-num text-[11px] opacity-90">
                       {result.latencyMs} ms
                     </span>
@@ -623,18 +662,34 @@ function App() {
                   </>
                 )}
                 {validation.valid && (
-                  <button
-                    type="button"
-                    onClick={submitNow}
-                    className="mt-2 inline-flex items-center rounded-md border px-2.5 py-1 text-[11px] font-semibold transition hover:opacity-90"
-                    style={{
-                      borderColor: 'var(--accent-loss-border)',
-                      backgroundColor: 'var(--surface-primary)',
-                      color: 'var(--text-primary)',
-                    }}
-                  >
-                    Reintentar
-                  </button>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={submitNow}
+                      className="inline-flex items-center rounded-md border px-2.5 py-1 text-[11px] font-semibold transition hover:opacity-90"
+                      style={{
+                        borderColor: 'var(--accent-loss-border)',
+                        backgroundColor: 'var(--surface-primary)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      Reintentar
+                    </button>
+                    {isUnconfirmedPreview && hasLastConfirmed && (
+                      <button
+                        type="button"
+                        onClick={restoreLastConfirmed}
+                        className="inline-flex items-center rounded-md border px-2.5 py-1 text-[11px] font-medium transition hover:opacity-90"
+                        style={{
+                          borderColor: 'var(--border-strong)',
+                          backgroundColor: 'var(--surface-subtle)',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        Volver al último confirmado
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             )}
@@ -672,28 +727,50 @@ function App() {
             </div>
           )}
 
-          {/* Explicit non-silent notice when API is unreachable */}
-          {result?.mode === 'mock_fallback' && (
+          {/* Explicit non-silent notice when API is unreachable (incl. mismatch vs edited inputs) */}
+          {result?.mode === 'mock_fallback' && data && (
             <div
               role="status"
-              className="flex items-start gap-3 rounded-xl border p-4 text-xs"
+              aria-live="polite"
+              data-testid="offline-fallback-banner"
+              className="flex flex-wrap items-start justify-between gap-3 rounded-xl border p-4 text-xs"
               style={{
                 borderColor: 'var(--accent-warning-border)',
                 backgroundColor: 'var(--accent-warning-soft)',
                 color: 'var(--text-primary)',
               }}
             >
-              <AlertTriangle
-                className="mt-0.5 h-4 w-4 shrink-0"
-                style={{ color: 'var(--accent-warning)' }}
-                aria-hidden="true"
-              />
-              <div>
-                <p className="font-semibold" style={{ color: 'var(--accent-warning)' }}>
-                  Ejemplo demostrativo fijo · API no disponible
-                </p>
-                <p className="mt-0.5 text-[var(--text-secondary)]">{result.notice}</p>
+              <div className="flex min-w-0 flex-1 items-start gap-3">
+                <AlertTriangle
+                  className="mt-0.5 h-4 w-4 shrink-0"
+                  style={{ color: 'var(--accent-warning)' }}
+                  aria-hidden="true"
+                />
+                <div>
+                  <p className="font-semibold" style={{ color: 'var(--accent-warning)' }}>
+                    {isOfflineMismatch
+                      ? formatOfflineMismatchBanner(data.inputs)
+                      : 'Ejemplo demostrativo fijo · API no disponible'}
+                  </p>
+                  {!isOfflineMismatch && (
+                    <p className="mt-0.5 text-[var(--text-secondary)]">{result.notice}</p>
+                  )}
+                </div>
               </div>
+              {validation.valid && (
+                <button
+                  type="button"
+                  onClick={submitNow}
+                  className="shrink-0 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition hover:opacity-90"
+                  style={{
+                    borderColor: 'var(--accent-warning-border)',
+                    backgroundColor: 'var(--surface-primary)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  Reintentar
+                </button>
+              )}
             </div>
           )}
 
@@ -765,11 +842,21 @@ function App() {
               <div
                 className={`space-y-4 transition-opacity ${hasStaleResults ? 'opacity-60' : ''}`}
               >
-                <ExecutiveHeroCard data={data} assumptions={assumptions} delta={delta} />
-                <RecoveryInsightsCard data={data} scaleCeilingUsd={scaleCeilingUsd} />
+                <ExecutiveHeroCard
+                  data={data}
+                  assumptions={assumptions}
+                  delta={delta}
+                  isProvisional={isProvisional}
+                />
+                <RecoveryInsightsCard
+                  data={data}
+                  scaleCeilingUsd={scaleCeilingUsd}
+                  isProvisional={isProvisional}
+                />
                 <SensitivityTornado
                   items={data.sensitivity}
                   assumptionsUsedCount={data.assumptions_used.length}
+                  isProvisional={isProvisional}
                   onInspectAssumptions={() => setActiveTab('assumptions')}
                 />
               </div>
@@ -783,9 +870,25 @@ function App() {
                 className={`space-y-6 transition-opacity ${hasStaleResults ? 'opacity-60' : ''}`}
               >
               <GlowCard accent="neutral" className="p-5">
-                <h2 className="text-base font-semibold text-[var(--text-primary)]">
-                  Resultados deterministas por escenario
-                </h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-base font-semibold text-[var(--text-primary)]">
+                    Resultados deterministas por escenario
+                  </h2>
+                  {isProvisional && (
+                    <span
+                      data-testid="provisional-badge"
+                      aria-live="polite"
+                      className="inline-flex items-center rounded-full border px-2 py-0.5 text-[10.5px] font-semibold"
+                      style={{
+                        borderColor: 'var(--accent-warning-border)',
+                        backgroundColor: 'var(--accent-warning-soft)',
+                        color: 'var(--accent-warning)',
+                      }}
+                    >
+                      Vista previa provisional
+                    </span>
+                  )}
+                </div>
                 <p className="mt-1 text-xs text-[var(--text-secondary)]">
                   Escenarios bajo, central y alto propagados determinísticamente desde los
                   benchmarks públicos (no son intervalos de confianza estadística).
