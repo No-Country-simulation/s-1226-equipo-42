@@ -151,6 +151,9 @@ Camila propuso y Emmanuel dio conformidad escrita en #data-analyst a aceptar R07
 
 El rango bajo–alto representa escenarios deterministas, no una garantía de cobertura estadística. R07 se registra como riesgo aceptado con mitigación documental, sujeto a la integración de esta documentación y su registro en la Matriz de Riesgos. Se mantiene el dataset v1.0.0 audited y el motor sin cambios.
 
+**Nota sobre el componente de energía** 
+El factor 0,35 corresponde a DEFAULT_IDLE_POWER_RATIO (backend/core/constants.py): la fracción de la potencia de TI que los servidores siguen consumiendo aunque estén ociosos. Es igual para los tres tipos de refrigeración. La diferencia entre tipos entra por el PUE. En el escenario central, la energía representa el 18,07 % del costo por MW varado con aire (PUE 1,54), el 16,10 % con refrigeración híbrida (PUE 1,34) y el 14,03 % con líquida (PUE 1,14). Por lo tanto, bajo la hipótesis de solapamiento total, el componente potencialmente duplicado entre ASM-007 y ASM-008 sería de hasta ~18 % con aire, ~16 % con híbrida y ~14 % con líquida en el escenario central.
+
 ### Por qué el rango de la pérdida es amplio (DEC-06)
 
 Cada supuesto cumple por separado la regla de dispersión (alto ÷ bajo ≤ 3,5). El rango de la pérdida total es más amplio porque el escenario bajo combina todos los extremos favorables y el alto todos los desfavorables, algo que en la realidad casi nunca ocurre a la vez. Un análisis de incertidumbre (Monte Carlo) daría un rango más realista; queda propuesto como investigación, sin cambiar el motor.
