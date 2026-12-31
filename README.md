@@ -37,15 +37,15 @@ Calculadora web pública y motor cuantitativo auditable para estimar la **strand
 ## Setup Reproducible (< 15 min — `EC-09`)
 
 ### Prerrequisitos
-- **Git Bash** (Windows) o bash (Linux/macOS)
+- **Git Bash**, **Windows CMD** o **PowerShell** (Windows), o **bash** (Linux/macOS)
 - **Python 3.12** (el CI y la VM usan 3.12)
 - **[uv](https://docs.astral.sh/uv/)** — recomendado en Windows: instala y aísla Python 3.12 sin tocar el Python del sistema
 - **Node.js 20+** y `npm`
 - *(Opcional)* **Docker** + **Docker Compose**
 
-
-
 ### 1. Backend local
+
+> Ejecutar siempre desde la **raíz del repositorio**. El entorno virtual se crea en **`.venv`** (con punto inicial; no `venv` ni dentro de `backend/`).
 
 #### Git Bash / Linux / macOS
 
@@ -64,11 +64,30 @@ RATE_LIMIT_ENABLED=false pytest backend/tests -v --cov=backend/core --cov-report
 uvicorn backend.api.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-> El `python` del sistema debe ser **3.12**. Si es más nuevo (p. ej. 3.14), `pip` no encuentra wheels y falla: usá la opción con `uv` de abajo.
+> El `python` del sistema debe ser **3.12**. Si es más nuevo (p. ej. 3.14), `pip` no encuentra wheels y falla: usá la opción con `uv` de abajo. En Windows, `source .venv/Scripts/activate` requiere que Git Bash incluya `cygpath` en el `PATH` (si falla con `cygpath: command not found` o `python: command not found`, usá **Windows CMD** o **PowerShell**).
 
-#### Windows (PowerShell) — recomendado con `uv`
+#### Windows (CMD / Símbolo del sistema)
 
-Ejecutar desde la raíz del repo:
+```bat
+:: Desde la raíz del repositorio (con Python 3.12 en PATH o ruta explícita, p. ej. Anaconda)
+python -m venv .venv
+.venv\Scripts\activate.bat
+
+:: Instalar dependencias
+pip install -r backend/requirements.txt
+
+:: Ejecutar suite completa de tests + cobertura
+set "RATE_LIMIT_ENABLED=false" && pytest backend/tests -v --cov=backend/core --cov-report=term-missing
+
+:: Levantar API FastAPI en desarrollo (puerto 8000)
+uvicorn backend.api.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+> En CMD no uses `source`; el comando correcto es `.venv\Scripts\activate.bat`. Si `python` abre Microsoft Store, indicá la ruta explícita a tu Python 3.12 o usá `uv`.
+
+#### Windows (PowerShell)
+
+**Opción recomendada con `uv`** (desde la raíz del repo):
 
 ```powershell
 uv --version
@@ -76,6 +95,20 @@ uv python list
 uv venv --python 3.12 .venv
 uv pip install --python .venv\Scripts\python.exe -r backend\requirements.txt
 uv run uvicorn backend.api.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+**Sin `uv` (Python 3.12 local):**
+
+```powershell
+python -m venv .venv
+
+# Si Windows bloquea scripts .ps1 por ExecutionPolicy, habilitar solo para esta sesión:
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\.venv\Scripts\Activate.ps1
+
+pip install -r backend\requirements.txt
+$env:RATE_LIMIT_ENABLED="false"; pytest backend/tests -v --cov=backend/core --cov-report=term-missing
+uvicorn backend.api.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 En desarrollo local, la documentación interactiva de OpenAPI está disponible por defecto en `http://localhost:8000/docs`. En staging y producción, `DOCS_ENABLED=false` deshabilita `/docs`, que devuelve `404`.
