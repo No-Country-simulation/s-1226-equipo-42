@@ -509,3 +509,37 @@ test('fetchEstimate distinguishes external signal abort during body read from ti
     if (bodyTimer) clearTimeout(bodyTimer);
   }
 });
+
+test('HTTP 429 parses Retry-After header and distinguishes AbortError cleanly', async () => {
+  const api429 = client(async () =>
+    makeResponse(
+      429,
+      {
+        error: {
+          code: 'RATE_LIMIT_EXCEEDED',
+          message: 'Too many requests',
+          request_id: 'req-429-retry',
+          details: [],
+        },
+      },
+      { 'retry-after': '7', 'x-request-id': 'req-429-retry' }
+    )
+  );
+
+  let caught429 = null;
+  try {
+    await api429.fetchEstimate(input);
+  } catch (err) {
+    caught429 = err;
+  }
+  assert.ok(caught429);
+  assert.equal(caught429.status, 429);
+  assert.equal(caught429.retryAfterSeconds, 7);
+
+  const ac = new AbortController();
+  ac.abort();
+  await assert.rejects(
+    api429.fetchEstimate(input, { signal: ac.signal }),
+    (err) => err.name === 'AbortError'
+  );
+});

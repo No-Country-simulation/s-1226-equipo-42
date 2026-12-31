@@ -153,4 +153,5 @@ export interface EstimateDelta {
   lossDeltaPct: number | null;
   recoveryDeltaUsd: number;
   strandedMwDelta: number;
+  baselineInputs?: EstimateInput;
 }

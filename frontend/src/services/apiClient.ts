@@ -9,7 +9,7 @@ import type {
 } from '../types/api';
 
 const API_BASE_URL = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/$/, '');
-const DEFAULT_TIMEOUT_MS = 6000;
+const DEFAULT_TIMEOUT_MS = 12_000;
 
 export type DataSourceMode = 'live' | 'mock_fallback';
 
@@ -35,12 +35,27 @@ export class ApiError extends Error {
     public code: string,
     message: string,
     public details: ApiErrorDetail[] = [],
-    public requestId?: string
+    public requestId?: string,
+    public retryAfterSeconds?: number
   ) {
     super(message);
     this.name = 'ApiError';
     Object.setPrototypeOf(this, ApiError.prototype);
   }
+}
+
+export function parseRetryAfterSeconds(rawHeader?: string): number | undefined {
+  if (!rawHeader) return undefined;
+  const trimmed = rawHeader.trim();
+  const numeric = Number(trimmed);
+  if (Number.isFinite(numeric) && numeric >= 0) {
+    return Math.ceil(numeric);
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    return Math.max(0, Math.ceil((dateMs - Date.now()) / 1000));
+  }
+  return undefined;
 }
 
 class RequestTimeoutError extends Error {
@@ -177,10 +192,17 @@ export async function checkApiHealth(
   }
 }
 
-export async function fetchAssumptions(
+export type AssumptionsFetchStatus = 'fresh' | 'not_modified' | 'error';
+
+export interface AssumptionsFetchResult {
+  data: AssumptionsResponse | null;
+  status: AssumptionsFetchStatus;
+}
+
+export async function fetchAssumptionsWithMeta(
   signal?: AbortSignal,
   timeoutMs: number = DEFAULT_TIMEOUT_MS
-): Promise<AssumptionsResponse | null> {
+): Promise<AssumptionsFetchResult> {
   try {
     const headers: Record<string, string> = {};
     if (cachedAssumptions && cachedAssumptionsEtag) {
@@ -195,24 +217,32 @@ export async function fetchAssumptions(
         });
 
         if (res.status === 304 && cachedAssumptions) {
-          return cachedAssumptions;
+          return { data: cachedAssumptions, status: 'not_modified' };
         }
         if (!res.ok) {
-          return cachedAssumptions;
+          return { data: cachedAssumptions, status: 'error' };
         }
 
         const data = await readJsonBody<AssumptionsResponse>(res);
         const etag = readHeader(res, 'etag');
         cachedAssumptions = data;
         cachedAssumptionsEtag = etag ?? null;
-        return data;
+        return { data, status: 'fresh' };
       },
       signal,
       timeoutMs
     );
   } catch {
-    return cachedAssumptions;
+    return { data: cachedAssumptions, status: 'error' };
   }
+}
+
+export async function fetchAssumptions(
+  signal?: AbortSignal,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS
+): Promise<AssumptionsResponse | null> {
+  const result = await fetchAssumptionsWithMeta(signal, timeoutMs);
+  return result.data;
 }
 
 function mapHttpErrorMessage(status: number): string {
@@ -256,12 +286,17 @@ export async function fetchEstimate(
         if (!res.ok) {
           const envelope = await readJsonBody<ApiErrorEnvelope>(res).catch(() => null);
           const requestId = envelope?.error?.request_id || headerRequestId;
+          const retryAfterSeconds =
+            res.status === 429
+              ? parseRetryAfterSeconds(readHeader(res, 'retry-after'))
+              : undefined;
           throw new ApiError(
             res.status,
             envelope?.error?.code || 'HTTP_ERROR',
             mapHttpErrorMessage(res.status),
             envelope?.error?.details || [],
-            requestId
+            requestId,
+            retryAfterSeconds
           );
         }
 

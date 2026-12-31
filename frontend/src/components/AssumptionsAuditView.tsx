@@ -2,7 +2,14 @@ import { useState } from 'react';
 import { CheckCircle2, ChevronDown, Database, Info, RefreshCw } from 'lucide-react';
 import { GlowBentoGroup, GlowCard } from './ui/GlowBento';
 import { WarmTooltip, WarmTooltipGroup } from './ui/WarmTooltip';
-import { formatCompactUsd, formatNumber, formatUnit } from '../utils/formatters';
+import {
+  formatCompactUsd,
+  formatConfidence,
+  formatDatasetStatus,
+  formatNumber,
+  formatUnit,
+} from '../utils/formatters';
+import type { RevalidateFeedback } from '../hooks/useCalculator';
 import type { AssumptionCoolingType, AssumptionItem, AssumptionsResponse } from '../types/api';
 
 export interface AssumptionsAuditViewProps {
@@ -10,6 +17,7 @@ export interface AssumptionsAuditViewProps {
   assumptionsLoading: boolean;
   assumptionsUsed: string[];
   activeDatasetVersion?: string;
+  revalidateFeedback?: RevalidateFeedback | null;
   onRefresh?: () => void;
 }
 
@@ -89,6 +97,7 @@ export function AssumptionsAuditView({
   assumptionsLoading,
   assumptionsUsed,
   activeDatasetVersion,
+  revalidateFeedback,
   onRefresh,
 }: AssumptionsAuditViewProps) {
   const [filterMode, setFilterMode] = useState<'used' | 'all'>('used');
@@ -123,7 +132,7 @@ export function AssumptionsAuditView({
                   style={{ color: 'var(--accent-neutral)' }}
                   aria-hidden="true"
                 />
-                Supuestos públicos auditables (RF8)
+                Supuestos públicos auditables
               </h2>
               {assumptions && (
                 <span
@@ -142,7 +151,8 @@ export function AssumptionsAuditView({
                         }
                   }
                 >
-                  {assumptions.metadata.dataset_version} · {assumptions.metadata.status}
+                  {assumptions.metadata.dataset_version} ·{' '}
+                  {formatDatasetStatus(assumptions.metadata.status)}
                 </span>
               )}
             </div>
@@ -227,18 +237,59 @@ export function AssumptionsAuditView({
                   className={`h-3.5 w-3.5 ${assumptionsLoading ? 'animate-spin' : ''}`}
                   aria-hidden="true"
                 />
-                Revalidar
+                {assumptionsLoading ? 'Revalidando...' : 'Revalidar'}
               </button>
             )}
           </div>
         </div>
 
+        {revalidateFeedback && (
+          <p
+            role="status"
+            aria-live="polite"
+            data-testid="revalidate-feedback"
+            className="mt-2.5 rounded-lg border px-3 py-1.5 text-xs font-medium"
+            style={
+              revalidateFeedback.tone === 'error'
+                ? {
+                    borderColor: 'var(--accent-loss-border)',
+                    backgroundColor: 'var(--accent-loss-soft)',
+                    color: 'var(--accent-loss)',
+                  }
+                : {
+                    borderColor: 'var(--accent-recovery-border)',
+                    backgroundColor: 'var(--accent-recovery-soft)',
+                    color: 'var(--accent-recovery)',
+                  }
+            }
+          >
+            {revalidateFeedback.message}
+          </p>
+        )}
+
         {assumptions ? (
           <>
             {assumptions.metadata.notes && (
-              <p className="mt-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                {assumptions.metadata.notes}
-              </p>
+              <details
+                className="mt-3 rounded-lg border px-3 py-2 text-xs"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--surface-secondary)',
+                }}
+              >
+                <summary
+                  className="cursor-pointer font-medium"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Notas técnicas de auditoría del dataset
+                </summary>
+                <p
+                  className="mt-2 leading-relaxed"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {assumptions.metadata.notes}
+                </p>
+              </details>
             )}
 
             {activeDatasetVersion &&
@@ -326,7 +377,6 @@ export function AssumptionsAuditView({
                             }
                           >
                             <span
-                              tabIndex={0}
                               className="inline-flex w-[82px] cursor-help items-center justify-center gap-1 rounded-md border px-2 py-0.5 font-mono-num text-[11px] font-semibold"
                               style={{
                                 borderColor: 'var(--accent-neutral-border)',
@@ -395,7 +445,7 @@ export function AssumptionsAuditView({
                       </summary>
 
                       <div
-                        className="mt-2.5 space-y-1.5 border-t pt-2.5"
+                        className="mt-2.5 max-w-4xl space-y-2.5 border-t pt-3"
                         style={{
                           borderColor: 'var(--border-subtle)',
                           color: 'var(--text-secondary)',
@@ -440,31 +490,36 @@ export function AssumptionsAuditView({
                             <span>
                               Confianza:{' '}
                               <strong style={{ color: 'var(--text-secondary)' }}>
-                                {item.confidence}
+                                {formatConfidence(item.confidence)}
                               </strong>
                             </span>
                           )}
                           <span>
                             Estado:{' '}
                             <strong style={{ color: 'var(--text-secondary)' }}>
-                              {item.status}
+                              {formatDatasetStatus(item.status)}
                             </strong>
                           </span>
                         </div>
-                        <p>
-                          <strong style={{ color: 'var(--text-primary)' }}>Fuente:</strong>{' '}
-                          {item.source}
-                        </p>
-                        <p>
-                          <strong style={{ color: 'var(--text-primary)' }}>Justificación:</strong>{' '}
-                          {item.justification}
-                        </p>
-                        {item.limitations && (
+                        <div
+                          className="space-y-2 border-t pt-2 leading-relaxed"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                        >
                           <p>
-                            <strong style={{ color: 'var(--text-primary)' }}>Limitaciones:</strong>{' '}
-                            {item.limitations}
+                            <strong style={{ color: 'var(--text-primary)' }}>Fuente:</strong>{' '}
+                            {item.source}
                           </p>
-                        )}
+                          <p>
+                            <strong style={{ color: 'var(--text-primary)' }}>Justificación:</strong>{' '}
+                            {item.justification}
+                          </p>
+                          {item.limitations && (
+                            <p>
+                              <strong style={{ color: 'var(--text-primary)' }}>Limitaciones:</strong>{' '}
+                              {item.limitations}
+                            </p>
+                          )}
+                        </div>
                       </div>
                     </details>
                   );

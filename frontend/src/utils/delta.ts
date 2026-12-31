@@ -93,7 +93,17 @@ export function advanceDeltaTracker(
     state.lastChangedAt !== null && nowMs - state.lastChangedAt >= idlePromoteMs;
   const activeBaseline = isNewInteractionAfterIdle ? state.latest : state.baseline;
 
-  const nextDelta = calculateLossDelta(
+  // Financial honesty: changing facility_mw is a scale change, not an operational saving/loss.
+  if (activeBaseline.inputs.facility_mw !== next.inputs.facility_mw) {
+    return {
+      baseline: next,
+      latest: next,
+      lastChangedAt: nowMs,
+      delta: null,
+    };
+  }
+
+  const rawDelta = calculateLossDelta(
     activeBaseline.outputs.annual_financial_loss_usd.central,
     next.outputs.annual_financial_loss_usd.central,
     activeBaseline.outputs.recoverable_value_usd.central,
@@ -101,6 +111,10 @@ export function advanceDeltaTracker(
     activeBaseline.outputs.stranded_capacity_mw.central,
     next.outputs.stranded_capacity_mw.central
   );
+
+  const nextDelta: EstimateDelta | null = rawDelta
+    ? { ...rawDelta, baselineInputs: activeBaseline.inputs }
+    : null;
 
   return {
     baseline: activeBaseline,
